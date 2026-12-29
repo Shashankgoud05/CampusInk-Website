@@ -1,3 +1,4 @@
+import base64
 import io
 import json
 import os
@@ -8,10 +9,15 @@ import tempfile
 import threading
 import time
 import traceback
+import urllib.error
 import urllib.parse
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 LOG_PATH = os.path.join(tempfile.gettempdir(), "campusink_station.log")
+CONFIG_DIR = os.path.join(os.environ.get("LOCALAPPDATA", tempfile.gettempdir()), "CampusInk")
+CONFIG_FILE = os.path.join(CONFIG_DIR, "settings.json")
+DEFAULT_RELAY_URL = os.environ.get("CAMPUSINK_RELAY_URL", "https://campusink-website.onrender.com").rstrip("/")
 
 
 def _log(msg: str):
@@ -29,6 +35,27 @@ import webview
 from printer_engine import list_printers, print_document
 from ui_templates import DESKTOP_HTML, MOBILE_HTML
 _log("Imports complete.")
+
+
+def load_saved_relay_url() -> str:
+    try:
+        if os.path.exists(CONFIG_FILE):
+            with open(CONFIG_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                if data.get("relayUrl"):
+                    return str(data["relayUrl"]).rstrip("/")
+    except Exception:
+        pass
+    return DEFAULT_RELAY_URL
+
+
+def save_relay_url(url: str):
+    try:
+        os.makedirs(CONFIG_DIR, exist_ok=True)
+        with open(CONFIG_FILE, "w", encoding="utf-8") as f:
+            json.dump({"relayUrl": url.rstrip("/")}, f)
+    except Exception:
+        pass
 
 
 def get_lan_ip() -> str:
@@ -51,24 +78,34 @@ class StationState:
         self.printers = list_printers()
         self.selected_printer = self.printers[0]["name"] if self.printers else ""
         self.token = self._new_token()
+        self.old_token = None
+        self.secret = secrets.token_hex(16)
         self.session_expires_at = time.time() + 600
         self.connected_clients: set[str] = set()
         self.jobs: list[dict] = []
         self.temp_dir = tempfile.mkdtemp(prefix="campusink_session_")
+        self.relay_url = load_saved_relay_url()
+        self.relay_connected = False
+        self.relay_status = "Connecting to Cloud Relay..."
+        self.relay_needs_register = True
 
     def _new_token(self) -> str:
         return secrets.token_urlsafe(6).upper()
 
     def mobile_url(self) -> str:
+        if self.relay_connected and self.relay_url:
+            return f"{self.relay_url}/s/{self.token}"
         self.lan_ip = get_lan_ip()
         return f"http://{self.lan_ip}:{self.port}/s/{self.token}"
 
     def refresh_session(self):
         with self.lock:
             self._cleanup_temp_dir()
+            self.old_token = self.token
             self.token = self._new_token()
             self.session_expires_at = time.time() + 600
             self.connected_clients.clear()
+            self.relay_needs_register = True
 
     def _cleanup_temp_dir(self):
         try:
@@ -96,7 +133,142 @@ class StationState:
                 "secondsRemaining": max(0, int(self.session_expires_at - time.time())),
                 "connectedDevices": len(self.connected_clients),
                 "jobs": self.jobs[-12:][::-1],
+                "relayUrl": self.relay_url,
+                "relayConnected": self.relay_connected,
+                "relayStatus": self.relay_status,
             }
+
+
+def http_json(url: str, method: str = "GET", payload: dict | None = None, timeout: int = 10) -> dict:
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    headers = {"Content-Type": "application/json"} if data is not None else {}
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def execute_print_files(state: StationState, files: list[tuple[str, bytes]], options: dict) -> str:
+    if not state.selected_printer:
+        raise RuntimeError("No Windows printer selected on the desktop station.")
+    total_printed = 0
+    for filename, content in files:
+        safe_name = f"{secrets.token_hex(4)}_{os.path.basename(filename)}"
+        tmp_path = os.path.join(state.temp_dir, safe_name)
+        with open(tmp_path, "wb") as f:
+            f.write(content)
+        try:
+            res = print_document(
+                state.selected_printer,
+                tmp_path,
+                options,
+                job_title=f"CampusInk - {filename}",
+            )
+            total_printed += res["printedPages"]
+            with state.lock:
+                state.jobs.append(
+                    {
+                        "filename": filename,
+                        "printer": state.selected_printer,
+                        "pages": res["printedPages"],
+                        "copies": res["copies"],
+                        "status": "Printed",
+                        "detail": "Auto-cleaned",
+                    }
+                )
+        except Exception as ex:
+            with state.lock:
+                state.jobs.append(
+                    {
+                        "filename": filename,
+                        "printer": state.selected_printer,
+                        "pages": 0,
+                        "copies": options.get("copies", 1),
+                        "status": "Error",
+                        "detail": str(ex),
+                    }
+                )
+            raise
+        finally:
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
+    return f"Sent {len(files)} file(s) ({total_printed} page(s)) to {state.selected_printer}."
+
+
+def relay_worker(state: StationState, stop_event: threading.Event):
+    """Persistent outbound HTTPS long-poll relay so phones on any network can print."""
+    while not stop_event.is_set():
+        with state.lock:
+            relay_url = state.relay_url
+            token = state.token
+            old_token = state.old_token
+            secret = state.secret
+            printer_name = state.selected_printer
+            needs_reg = state.relay_needs_register
+
+        if not relay_url or not (relay_url.startswith("http://") or relay_url.startswith("https://")):
+            with state.lock:
+                state.relay_connected = False
+                state.relay_status = "Local Wi-Fi Only (No Relay URL)"
+            time.sleep(2)
+            continue
+
+        try:
+            if needs_reg or not state.relay_connected:
+                http_json(
+                    f"{relay_url}/api/relay/register",
+                    method="POST",
+                    payload={
+                        "token": token,
+                        "oldToken": old_token,
+                        "secret": secret,
+                        "printerName": printer_name,
+                    },
+                    timeout=8,
+                )
+                with state.lock:
+                    state.relay_connected = True
+                    state.relay_status = "Global Internet Ready (Any Wi-Fi / 4G / 5G)"
+                    state.relay_needs_register = False
+                    state.old_token = None
+
+            poll_url = f"{relay_url}/api/relay/poll?token={urllib.parse.quote(token)}&secret={urllib.parse.quote(secret)}"
+            res = http_json(poll_url, method="GET", timeout=28)
+            job = res.get("job")
+            if job:
+                job_id = job["jobId"]
+                options = job.get("options", {})
+                files = [
+                    (f["filename"], base64.b64decode(f["contentBase64"]))
+                    for f in job.get("files", [])
+                ]
+                try:
+                    msg = execute_print_files(state, files, options)
+                    http_json(
+                        f"{relay_url}/api/relay/ack",
+                        method="POST",
+                        payload={"token": token, "secret": secret, "jobId": job_id, "ok": True, "message": msg},
+                        timeout=8,
+                    )
+                except Exception as exc:
+                    http_json(
+                        f"{relay_url}/api/relay/ack",
+                        method="POST",
+                        payload={"token": token, "secret": secret, "jobId": job_id, "ok": False, "error": str(exc)},
+                        timeout=8,
+                    )
+        except urllib.error.HTTPError as he:
+            with state.lock:
+                if he.code == 404:
+                    state.relay_needs_register = True
+                else:
+                    state.relay_connected = False
+                    state.relay_status = f"Local Fallback (Relay HTTP {he.code})"
+            time.sleep(2)
+        except Exception:
+            with state.lock:
+                state.relay_connected = False
+                state.relay_status = "Local Fallback (Relay Offline)"
+            time.sleep(3)
 
 
 def parse_multipart(headers, body: bytes):
@@ -222,6 +394,7 @@ def make_handler(state: StationState):
                 data = json.loads(body.decode("utf-8") or "{}")
                 with state.lock:
                     state.selected_printer = data.get("printer", state.selected_printer)
+                    state.relay_needs_register = True
                 self._send_json(200, {"ok": True})
                 return
 
@@ -231,11 +404,24 @@ def make_handler(state: StationState):
                     state.printers = printers
                     if printers and not any(p["name"] == state.selected_printer for p in printers):
                         state.selected_printer = printers[0]["name"]
+                        state.relay_needs_register = True
                 self._send_json(200, {"ok": True})
                 return
 
             if path == "/api/desktop/refresh-session":
                 state.refresh_session()
+                self._send_json(200, {"ok": True})
+                return
+
+            if path == "/api/desktop/set-relay":
+                data = json.loads(body.decode("utf-8") or "{}")
+                url = str(data.get("relayUrl", "")).strip().rstrip("/")
+                with state.lock:
+                    state.relay_url = url
+                    state.relay_connected = False
+                    state.relay_needs_register = True
+                    state.relay_status = "Connecting to Cloud Relay..." if url else "Local Wi-Fi Only"
+                save_relay_url(url)
                 self._send_json(200, {"ok": True})
                 return
 
@@ -247,63 +433,13 @@ def make_handler(state: StationState):
                     if token != state.token:
                         self._send_json(403, {"error": "Session expired. Please scan the latest QR code."})
                         return
-                    if not state.selected_printer:
-                        self._send_json(400, {"error": "No Windows printer selected on the desktop station."})
-                        return
                     if not files:
                         self._send_json(400, {"error": "No files uploaded."})
                         return
 
                     options = json.loads(fields.get("options", "{}"))
-                    total_printed = 0
-                    for filename, content in files:
-                        safe_name = f"{secrets.token_hex(4)}_{filename}"
-                        tmp_path = os.path.join(state.temp_dir, safe_name)
-                        with open(tmp_path, "wb") as f:
-                            f.write(content)
-                        try:
-                            res = print_document(
-                                state.selected_printer,
-                                tmp_path,
-                                options,
-                                job_title=f"CampusInk - {filename}",
-                            )
-                            total_printed += res["printedPages"]
-                            with state.lock:
-                                state.jobs.append(
-                                    {
-                                        "filename": filename,
-                                        "printer": state.selected_printer,
-                                        "pages": res["printedPages"],
-                                        "copies": res["copies"],
-                                        "status": "Printed",
-                                        "detail": "Auto-cleaned",
-                                    }
-                                )
-                        except Exception as ex:
-                            with state.lock:
-                                state.jobs.append(
-                                    {
-                                        "filename": filename,
-                                        "printer": state.selected_printer,
-                                        "pages": 0,
-                                        "copies": options.get("copies", 1),
-                                        "status": "Error",
-                                        "detail": str(ex),
-                                    }
-                                )
-                            raise
-                        finally:
-                            if os.path.exists(tmp_path):
-                                os.remove(tmp_path)
-
-                    self._send_json(
-                        200,
-                        {
-                            "ok": True,
-                            "message": f"Sent {len(files)} file(s) ({total_printed} page(s)) to {state.selected_printer}.",
-                        },
-                    )
+                    msg = execute_print_files(state, files, options)
+                    self._send_json(200, {"ok": True, "message": msg})
                 except Exception as exc:
                     self._send_json(500, {"error": str(exc)})
                 return
@@ -317,12 +453,10 @@ class FastHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = True
 
     def server_bind(self):
-        _log("server_bind: binding socket...")
         self.socket.bind(self.server_address)
         self.server_address = self.socket.getsockname()
         self.server_name = "localhost"
         self.server_port = self.server_address[1]
-        _log(f"server_bind: bound {self.server_port}")
 
 
 def find_free_port(preferred: int = 8765) -> int:
@@ -338,30 +472,33 @@ def find_free_port(preferred: int = 8765) -> int:
 
 def main():
     _log("Starting main()...")
+    stop_event = threading.Event()
     try:
         port = find_free_port(8765)
-        _log(f"Selected port {port}, initializing StationState...")
         state = StationState(port)
-        _log("StationState ready, starting HTTP server...")
         server = FastHTTPServer(("0.0.0.0", port), make_handler(state))
         port = server.server_port
         state.port = port
         srv_thread = threading.Thread(target=server.serve_forever, daemon=True)
         srv_thread.start()
-        _log(f"HTTP server listening on 0.0.0.0:{port} (LAN IP: {state.lan_ip})")
+
+        relay_thread = threading.Thread(target=relay_worker, args=(state, stop_event), daemon=True)
+        relay_thread.start()
+        _log(f"HTTP server listening on 0.0.0.0:{port}, Relay: {state.relay_url}")
 
         try:
             webview.create_window(
                 "CampusInk Desktop Station",
                 f"http://127.0.0.1:{port}/desktop",
                 width=1060,
-                height=760,
-                min_size=(860, 640),
+                height=780,
+                min_size=(860, 660),
                 background_color="#05070D",
             )
             _log("Launching webview...")
             webview.start()
         finally:
+            stop_event.set()
             server.shutdown()
             shutil.rmtree(state.temp_dir, ignore_errors=True)
     except Exception:

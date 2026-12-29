@@ -12,6 +12,7 @@ DESKTOP_HTML = """<!DOCTYPE html>
     --cyan: #00E5FF;
     --blue: #2563FF;
     --green: #22E6A1;
+    --amber: #FBBF24;
     --text: #F5F7FA;
     --muted: #BFC8D6;
   }
@@ -21,23 +22,26 @@ DESKTOP_HTML = """<!DOCTYPE html>
   .brand { display: flex; align-items: center; gap: 10px; font-size: 20px; font-weight: 700; }
   .brand span { color: var(--cyan); }
   .badge { background: rgba(34,230,161,0.14); color: var(--green); border: 1px solid rgba(34,230,161,0.35); padding: 5px 12px; border-radius: 999px; font-size: 12px; font-weight: 600; }
-  .grid { display: grid; grid-template-columns: 1.1fr 0.9fr; gap: 18px; }
+  .badge.warn { background: rgba(251,191,36,0.14); color: var(--amber); border-color: rgba(251,191,36,0.35); }
+  .grid { display: grid; grid-template-columns: 1.05fr 0.95fr; gap: 18px; }
   .card { background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 18px; }
-  h2 { margin: 0 0 12px; font-size: 14px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--cyan); }
-  select, button { font-size: 13px; border-radius: 10px; }
-  select { width: 100%; background: #05070D; color: var(--text); border: 1px solid var(--border); padding: 10px 12px; margin-bottom: 12px; }
+  h2 { margin: 0 0 12px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--cyan); }
+  select, input, button { font-size: 13px; border-radius: 10px; }
+  select, input { width: 100%; background: #05070D; color: var(--text); border: 1px solid var(--border); padding: 9px 12px; margin-bottom: 10px; }
   .diag { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   .diag-item { background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.07); border-radius: 10px; padding: 9px 11px; }
   .diag-label { font-size: 11px; color: var(--muted); }
   .diag-val { font-size: 13px; font-weight: 600; margin-top: 2px; }
   .qr-box { display: flex; flex-direction: column; align-items: center; text-align: center; }
-  .qr-frame { background: #F5F7FA; padding: 12px; border-radius: 14px; margin: 10px 0; }
-  .qr-frame img { width: 210px; height: 210px; display: block; }
-  .url-pill { background: #05070D; border: 1px solid var(--border); padding: 7px 11px; border-radius: 8px; font-family: Consolas, monospace; font-size: 12px; color: var(--cyan); word-break: break-all; margin: 6px 0 10px; }
+  .qr-frame { background: #F5F7FA; padding: 12px; border-radius: 14px; margin: 8px 0; }
+  .qr-frame img { width: 200px; height: 200px; display: block; }
+  .url-pill { background: #05070D; border: 1px solid var(--border); padding: 7px 11px; border-radius: 8px; font-family: Consolas, monospace; font-size: 11px; color: var(--cyan); word-break: break-all; margin: 6px 0 8px; width: 100%; }
   .btn-row { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-top: 6px; }
-  button { cursor: pointer; border: 1px solid var(--border); background: rgba(255,255,255,0.06); color: var(--text); padding: 8px 14px; font-weight: 600; transition: 0.15s; }
+  button { cursor: pointer; border: 1px solid var(--border); background: rgba(255,255,255,0.06); color: var(--text); padding: 8px 13px; font-weight: 600; transition: 0.15s; }
   button:hover { border-color: var(--cyan); }
   button.primary { background: var(--blue); border-color: var(--blue); }
+  .relay-bar { display: flex; gap: 8px; width: 100%; margin-top: 10px; }
+  .relay-bar input { margin-bottom: 0; flex: 1; font-size: 12px; }
   .queue { margin-top: 18px; }
   .job-row { display: flex; justify-content: space-between; align-items: center; padding: 9px 12px; background: rgba(255,255,255,0.03); border-radius: 10px; margin-top: 6px; font-size: 12px; }
   .status-done { color: var(--green); font-weight: 600; }
@@ -48,7 +52,7 @@ DESKTOP_HTML = """<!DOCTYPE html>
 <body>
   <div class="topbar">
     <div class="brand">Campus<span>Ink</span> Desktop Station</div>
-    <div class="badge" id="stationBadge">Station Ready</div>
+    <div class="badge" id="stationBadge">Connecting...</div>
   </div>
 
   <div class="grid">
@@ -60,24 +64,28 @@ DESKTOP_HTML = """<!DOCTYPE html>
         <div class="diag-item"><div class="diag-label">Connection</div><div class="diag-val" id="dConn">—</div></div>
         <div class="diag-item"><div class="diag-label">Color Support</div><div class="diag-val" id="dColor">—</div></div>
         <div class="diag-item"><div class="diag-label">Duplex</div><div class="diag-val" id="dDuplex">—</div></div>
-        <div class="diag-item"><div class="diag-label">Spooler Port</div><div class="diag-val" id="dPort">—</div></div>
+        <div class="diag-item"><div class="diag-label">QR Mode</div><div class="diag-val" id="dMode">—</div></div>
         <div class="diag-item"><div class="diag-label">Session Cleanup</div><div class="diag-val" style="color:var(--green)">Auto-Delete On</div></div>
       </div>
       <div class="btn-row" style="justify-content:flex-start; margin-top:14px;">
         <button onclick="refreshPrinters()">Refresh Printers</button>
         <button onclick="openMobileLocal()">Test Upload on This PC</button>
       </div>
-      <p class="note">Keep your phone and this Windows PC on the same Wi-Fi / hotspot. Uploaded files are processed locally and removed automatically after spooling.</p>
+      <p class="note">When Global Cloud Relay is connected, ANY smartphone on ANY Wi-Fi or 4G/5G mobile data can scan the QR and print immediately without sharing a hotspot.</p>
     </div>
 
     <div class="card qr-box">
-      <h2>Scan From Smartphone</h2>
+      <h2>Scan From Any Smartphone</h2>
       <div class="qr-frame"><img id="qrImg" alt="Session QR Code" /></div>
       <div class="url-pill" id="sessionUrl">Loading...</div>
-      <div style="font-size:12px; color:var(--muted);">Session resets in <b id="timer" style="color:var(--cyan)">10:00</b> • Connected devices: <b id="devCount">0</b></div>
+      <div style="font-size:12px; color:var(--muted);">Session resets in <b id="timer" style="color:var(--cyan)">10:00</b> • Mode: <b id="relayText" style="color:var(--green)">Checking...</b></div>
       <div class="btn-row">
         <button class="primary" onclick="refreshSession()">Refresh Session QR</button>
         <button onclick="copyUrl()">Copy URL</button>
+      </div>
+      <div class="relay-bar">
+        <input type="text" id="relayUrlInput" placeholder="https://your-render-app.onrender.com" />
+        <button onclick="saveRelayUrl()">Set Relay</button>
       </div>
     </div>
   </div>
@@ -89,6 +97,7 @@ DESKTOP_HTML = """<!DOCTYPE html>
 
 <script>
 let state = null;
+let relayInputInit = false;
 async function loadState() {
   const res = await fetch('/api/desktop/state');
   state = await res.json();
@@ -97,7 +106,6 @@ async function loadState() {
 function renderState() {
   if (!state) return;
   const sel = document.getElementById('printerSelect');
-  const current = sel.value || state.selectedPrinter;
   sel.innerHTML = state.printers.map(p => `<option value="${p.name}" ${p.name === state.selectedPrinter ? 'selected' : ''}>${p.name} (${p.connection})</option>`).join('');
   const active = state.printers.find(p => p.name === state.selectedPrinter) || state.printers[0];
   if (active) {
@@ -105,18 +113,26 @@ function renderState() {
     document.getElementById('dConn').textContent = active.connection;
     document.getElementById('dColor').textContent = active.supportsColor ? 'Available' : 'Mono Only';
     document.getElementById('dDuplex').textContent = active.supportsDuplex ? 'Supported' : 'Manual';
-    document.getElementById('dPort').textContent = active.port || 'Local';
   }
-  document.getElementById('qrImg').src = '/api/qr.png?t=' + state.token;
+  document.getElementById('dMode').textContent = state.relayConnected ? 'Global HTTPS' : 'Local Wi-Fi';
+  const badge = document.getElementById('stationBadge');
+  badge.textContent = state.relayConnected ? 'Global Internet Ready' : 'Local Wi-Fi Fallback';
+  badge.className = state.relayConnected ? 'badge' : 'badge warn';
+  document.getElementById('relayText').textContent = state.relayStatus;
+  if (!relayInputInit) {
+    document.getElementById('relayUrlInput').value = state.relayUrl || '';
+    relayInputInit = true;
+  }
+
+  document.getElementById('qrImg').src = '/api/qr.png?t=' + encodeURIComponent(state.mobileUrl);
   document.getElementById('sessionUrl').textContent = state.mobileUrl;
-  document.getElementById('devCount').textContent = state.connectedDevices;
   const mins = Math.floor(state.secondsRemaining / 60);
   const secs = String(state.secondsRemaining % 60).padStart(2, '0');
   document.getElementById('timer').textContent = `${mins}:${secs}`;
 
   const jobsEl = document.getElementById('jobsList');
   if (!state.jobs.length) {
-    jobsEl.innerHTML = '<div class="note">No jobs in this session yet. Scan the QR code from your smartphone to upload PDF, JPG, or PNG files.</div>';
+    jobsEl.innerHTML = '<div class="note">No jobs in this session yet. Scan the QR code from any smartphone to upload PDF, JPG, or PNG files.</div>';
   } else {
     jobsEl.innerHTML = state.jobs.map(j => `
       <div class="job-row">
@@ -137,6 +153,11 @@ async function refreshPrinters() {
 }
 async function refreshSession() {
   await fetch('/api/desktop/refresh-session', { method: 'POST' });
+  loadState();
+}
+async function saveRelayUrl() {
+  const url = document.getElementById('relayUrlInput').value.trim();
+  await fetch('/api/desktop/set-relay', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ relayUrl: url }) });
   loadState();
 }
 function copyUrl() {
