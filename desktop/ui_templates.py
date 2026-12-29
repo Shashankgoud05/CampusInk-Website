@@ -236,9 +236,13 @@ MOBILE_HTML = """<!DOCTYPE html>
   .preview-tabs { display:flex; gap:6px; overflow-x:auto; margin-bottom:10px; padding-bottom:2px; }
   .preview-tab { background:rgba(255,255,255,0.06); color:var(--muted); border:1px solid rgba(191,200,214,0.2); border-radius:999px; padding:5px 11px; font-size:11px; white-space:nowrap; cursor:pointer; }
   .preview-tab.active { background:rgba(0,229,255,0.18); color:var(--cyan); border-color:rgba(0,229,255,0.55); font-weight:600; }
-  .sheet-stage { background:#05070D; border:1px solid rgba(191,200,214,0.14); border-radius:14px; padding:16px; display:flex; flex-direction:column; align-items:center; justify-content:center; min-height:220px; position:relative; }
-  .sheet-wrap { position:relative; background:#FFFFFF; border-radius:4px; box-shadow:0 12px 32px rgba(0,0,0,0.55); overflow:hidden; max-width:100%; }
-  .sheet-wrap img { display:block; max-width:100%; max-height:360px; width:auto; height:auto; }
+  .sheet-stage { background:#05070D; border:1px solid rgba(191,200,214,0.14); border-radius:14px; padding:16px; display:flex; flex-direction:column; align-items:center; justify-content:center; min-height:280px; position:relative; gap:10px; }
+  .sheet-size-badge { background:rgba(0,229,255,0.14); color:var(--cyan); border:1px solid rgba(0,229,255,0.35); border-radius:999px; padding:3px 10px; font-size:11px; font-weight:700; letter-spacing:0.02em; }
+  .sheet-scale-box { display:flex; align-items:center; justify-content:center; width:100%; height:260px; background-image:radial-gradient(rgba(191,200,214,0.12) 1px, transparent 1px); background-size:14px 14px; border-radius:10px; border:1px dashed rgba(191,200,214,0.18); padding:10px; }
+  .sheet-wrap { position:relative; background:#FFFFFF; border-radius:3px; box-shadow:0 12px 32px rgba(0,0,0,0.6); overflow:hidden; transition:width 0.25s ease, height 0.25s ease; }
+  .sheet-wrap img { display:block; width:100%; height:100%; object-fit:contain; }
+  .modal-scale-box { display:flex; align-items:center; justify-content:center; width:min(90vw, 520px); height:min(62vh, 520px); background-image:radial-gradient(rgba(191,200,214,0.14) 1px, transparent 1px); background-size:16px 16px; border-radius:12px; border:1px dashed rgba(191,200,214,0.22); padding:14px; }
+  .modal-scale-box .sheet-wrap img { max-width:none; max-height:none; }
   .margin-guide { position:absolute; pointer-events:none; border:1px dashed rgba(37,99,255,0.5); border-radius:1px; }
   .preview-nav { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:10px; }
   .preview-nav button { background:rgba(255,255,255,0.06); color:var(--text); border:1px solid rgba(191,200,214,0.2); border-radius:10px; padding:7px 12px; font-size:12px; font-weight:600; cursor:pointer; }
@@ -646,28 +650,50 @@ async function loadPreview() {
     return null;
   }
 }
+const PAPER_MM = {
+  A4: [210, 297], Letter: [216, 279], Legal: [216, 356],
+  A3: [297, 420], A5: [148, 210], B5: [176, 250],
+  Executive: [184, 267], '4x6': [102, 152]
+};
+function computeSheetBoxPx(data, boxW, boxH) {
+  const base = PAPER_MM[data.paperSize] || [210, 297];
+  let wMm = data.sheetWidthMm || base[0];
+  let hMm = data.sheetHeightMm || base[1];
+  if (!data.sheetWidthMm && data.orientation === 'landscape') {
+    const tmp = wMm; wMm = hMm; hMm = tmp;
+  }
+  const pxPerMm = Math.min(boxW / 420, boxH / 420);
+  return {
+    wMm, hMm,
+    pxW: Math.max(44, Math.round(wMm * pxPerMm)),
+    pxH: Math.max(44, Math.round(hMm * pxPerMm))
+  };
+}
 function renderCurrentPreviewPage() {
   const data = currentPreviewData;
   if (!data || !data.pages.length) return;
   const page = data.pages[currentPageIdx] || data.pages[0];
-  const marginPct = data.margins === 'normal' ? 4 : data.margins === 'narrow' ? 1.5 : 0;
+  const marginPct = data.margins === 'normal' ? 4 : data.margins === 'narrow' ? 1.5 : data.margins === 'wide' ? 7 : 0;
   const guideHtml = marginPct > 0
     ? `<div class="margin-guide" style="inset:${marginPct}%;"></div>`
     : '';
+  const dim = computeSheetBoxPx(data, 238, 238);
+  const label = data.paperSize === '4x6' ? '4×6 Photo' : data.paperSize;
   document.getElementById('sheetStage').innerHTML =
-    `<div class="sheet-wrap"><img src="${page.dataUrl}" alt="Page ${page.pageNumber} Preview" />${guideHtml}</div>`;
+    `<div class="sheet-size-badge">${label} • ${dim.wMm} × ${dim.hMm} mm (${data.orientation})</div>` +
+    `<div class="sheet-scale-box"><div class="sheet-wrap" style="width:${dim.pxW}px;height:${dim.pxH}px;"><img src="${page.dataUrl}" alt="Page ${page.pageNumber} Preview" />${guideHtml}</div></div>`;
 
   const multi = data.pages.length > 1;
   document.getElementById('previewNav').style.display = multi ? 'flex' : 'none';
   document.getElementById('prevPageBtn').disabled = currentPageIdx <= 0;
   document.getElementById('nextPageBtn').disabled = currentPageIdx >= data.pages.length - 1;
-  document.getElementById('pageCounter').textContent = `Sheet ${currentPageIdx + 1} / ${data.pages.length} (PDF Page ${page.pageNumber})`;
+  document.getElementById('pageCounter').textContent = `Sheet ${currentPageIdx + 1} / ${data.pages.length} (Page ${page.pageNumber})`;
 
   const duplexLabel = data.duplex ? 'Double-Sided' : 'Single-Sided';
   const colorLabel = data.colorMode === 'bw' ? 'B&W' : 'Color';
   const truncNote = data.truncated ? ` • Showing first ${data.pages.length}` : '';
   document.getElementById('previewMeta').innerHTML =
-    `<b>${data.filename}</b><br/>${data.paperSize} • ${data.orientation} • ${colorLabel} • ${data.scaleMode === 'actual' ? 'Actual Size' : 'Fit to Page'} • Margins: ${data.margins}<br/>` +
+    `<b>${escapeHtml(data.filename)}</b><br/>${label} (${dim.wMm}×${dim.hMm}mm) • ${data.orientation} • ${colorLabel} • ${data.pagesPerSheet || 1}-Up • ${data.scaleMode === 'actual' ? 'Actual Size' : data.scaleMode === 'custom' ? (data.scalePercent + '%') : data.scaleMode === 'fill' ? 'Fill' : 'Fit'}<br/>` +
     `<b>${data.selectedPages}</b> of ${data.totalPages} page(s) × ${data.copies} copy(s) = <b>${data.physicalSheets} physical sheet(s)</b> (${duplexLabel})${truncNote}`;
 
   if (document.getElementById('previewModal').classList.contains('open')) {
@@ -685,15 +711,23 @@ function syncPreviewModal() {
   const data = currentPreviewData;
   if (!data || !data.pages.length) return;
   const page = data.pages[currentPageIdx] || data.pages[0];
+  const label = data.paperSize === '4x6' ? '4×6 Photo' : data.paperSize;
+  const dim = computeSheetBoxPx(data, Math.min(window.innerWidth * 0.82, 460), Math.min(window.innerHeight * 0.56, 460));
+  const marginPct = data.margins === 'normal' ? 4 : data.margins === 'narrow' ? 1.5 : data.margins === 'wide' ? 7 : 0;
+  const guideHtml = marginPct > 0
+    ? `<div class="margin-guide" style="inset:${marginPct}%;"></div>`
+    : '';
   document.getElementById('modalTitle').textContent = data.filename || 'Print Preview';
   document.getElementById('modalSubtitle').textContent =
-    `${data.paperSize} • ${data.orientation} • ${data.colorMode === 'bw' ? 'B&W' : 'Color'} • ${data.physicalSheets} sheet(s)`;
-  document.getElementById('modalBody').innerHTML = `<img src="${page.dataUrl}" alt="Full Page ${page.pageNumber} Preview" />`;
+    `${label} (${dim.wMm} × ${dim.hMm} mm) • ${data.orientation} • ${data.colorMode === 'bw' ? 'B&W' : 'Color'} • ${data.physicalSheets} sheet(s)`;
+  document.getElementById('modalBody').innerHTML =
+    `<div class="sheet-size-badge" style="margin-bottom:10px;">Scale vs A3: ${label} — ${dim.wMm} × ${dim.hMm} mm</div>` +
+    `<div class="modal-scale-box"><div class="sheet-wrap" style="width:${dim.pxW}px;height:${dim.pxH}px;"><img src="${page.dataUrl}" alt="Full Page ${page.pageNumber} Preview" />${guideHtml}</div></div>`;
   const multi = data.pages.length > 1;
   document.getElementById('modalNav').style.display = multi ? 'flex' : 'none';
   document.getElementById('modalPrevBtn').disabled = currentPageIdx <= 0;
   document.getElementById('modalNextBtn').disabled = currentPageIdx >= data.pages.length - 1;
-  document.getElementById('modalPageCounter').textContent = `Sheet ${currentPageIdx + 1} / ${data.pages.length} (PDF Page ${page.pageNumber})`;
+  document.getElementById('modalPageCounter').textContent = `Sheet ${currentPageIdx + 1} / ${data.pages.length} (Page ${page.pageNumber})`;
 }
 function openPreviewModal() {
   if (!currentPreviewData || !currentPreviewData.pages.length) return;

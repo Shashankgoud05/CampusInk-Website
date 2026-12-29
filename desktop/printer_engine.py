@@ -620,6 +620,8 @@ def render_preview_pages(file_path: str, options: dict, max_pages: int = 20) -> 
         "quality": opts["quality"],
         "physicalSheets": physical_sheets,
         "paperSize": opts["paperSize"],
+        "sheetWidthMm": w_mm,
+        "sheetHeightMm": h_mm,
         "orientation": final_orientation,
         "colorMode": opts["colorMode"],
         "margins": opts["margins"],

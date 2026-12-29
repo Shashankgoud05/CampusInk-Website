@@ -35,6 +35,18 @@ export const InteractiveDemoSection: React.FC = () => {
   const doc = DEMO_DOCUMENTS.find((d) => d.id === selectedDocId) ?? DEMO_DOCUMENTS[0];
   const qrMatrix = useMemo(() => generateQRMatrix(qrSeed, 21), [qrSeed]);
 
+  const paperMmMap: Record<PrintSettings['paperSize'], [number, number]> = {
+    A4: [210, 297],
+    Letter: [216, 279],
+    Legal: [216, 356],
+    A3: [297, 420],
+  };
+  const [rawW, rawH] = paperMmMap[settings.paperSize] || [210, 297];
+  const sheetWMm = settings.orientation === 'landscape' ? rawH : rawW;
+  const sheetHMm = settings.orientation === 'landscape' ? rawW : rawH;
+  const thumbScale = 86 / 420;
+  const modalScale = 270 / 420;
+
   const handleGenerateQr = () => {
     playClickTone(680);
     setQrSeed(`CI-DEMO-${Math.floor(1000 + Math.random() * 9000)}`);
@@ -344,21 +356,27 @@ export const InteractiveDemoSection: React.FC = () => {
 
             {/* Live Document Thumbnail Preview */}
             <div className="mt-4 flex items-center justify-between rounded-xl border border-white/10 bg-[#05070D] p-3">
-              <div
-                className={`flex flex-col justify-between rounded border border-white/20 bg-[#F5F7FA] p-2 text-[#05070D] transition-all ${
-                  settings.orientation === 'landscape' ? 'h-14 w-20' : 'h-20 w-14'
-                } ${settings.colorMode === 'bw' || !printer.supportsColor ? 'grayscale' : ''}`}
-              >
-                <div className="h-2 w-full rounded-sm" style={{ background: doc.accentColor }} />
-                <div className="space-y-1">
-                  <div className="h-1 w-4/5 bg-slate-400" />
-                  <div className="h-1 w-3/5 bg-slate-300" />
+              <div className="flex h-24 w-24 shrink-0 items-center justify-center rounded-lg border border-dashed border-white/15 bg-white/[0.02]">
+                <div
+                  style={{
+                    width: `${Math.round(sheetWMm * thumbScale)}px`,
+                    height: `${Math.round(sheetHMm * thumbScale)}px`,
+                  }}
+                  className={`flex flex-col justify-between rounded-[3px] border border-white/20 bg-[#F5F7FA] p-1.5 text-[#05070D] transition-all duration-300 ${
+                    settings.colorMode === 'bw' || !printer.supportsColor ? 'grayscale' : ''
+                  }`}
+                >
+                  <div className="h-1.5 w-full rounded-sm" style={{ background: doc.accentColor }} />
+                  <div className="space-y-0.5">
+                    <div className="h-0.5 w-4/5 bg-slate-400" />
+                    <div className="h-0.5 w-3/5 bg-slate-300" />
+                  </div>
                 </div>
               </div>
               <div className="ml-3 flex-1 text-xs">
                 <div className="font-semibold text-[#F5F7FA]">{doc.previewTitle}</div>
                 <div className="mt-0.5 text-[11px] text-[#BFC8D6]">
-                  {settings.paperSize} • {settings.orientation} • {settings.copies}×{' '}
+                  {settings.paperSize} ({sheetWMm}×{sheetHMm}mm) • {settings.orientation} • {settings.copies}×{' '}
                   {printer.supportsColor && settings.colorMode === 'color' ? 'Color' : 'B&W'}
                 </div>
                 <button
@@ -399,29 +417,36 @@ export const InteractiveDemoSection: React.FC = () => {
                     </button>
                   </div>
 
-                  <div className="mt-5 flex items-center justify-center rounded-2xl border border-white/10 bg-[#05070D] p-6">
-                    <div
-                      className={`relative flex flex-col justify-between rounded bg-[#F5F7FA] text-[#05070D] shadow-2xl transition-all ${
-                        settings.orientation === 'landscape' ? 'aspect-[297/210] w-80' : 'aspect-[210/297] w-52'
-                      } ${settings.margins === 'normal' ? 'p-5' : settings.margins === 'narrow' ? 'p-2.5' : 'p-1'} ${
-                        settings.colorMode === 'bw' || !printer.supportsColor ? 'grayscale' : ''
-                      }`}
-                    >
-                      <div className="flex h-full flex-col justify-between rounded-sm border border-dashed border-[#2563FF]/50 p-3">
-                        <div>
-                          <div className="h-3 w-full rounded-sm" style={{ background: doc.accentColor }} />
-                          <div className="mt-3 text-xs font-bold">{doc.previewTitle}</div>
-                          <div className="mt-1 text-[10px] text-slate-500">{doc.previewSubtitle}</div>
-                          <div className="mt-4 space-y-1.5">
-                            <div className="h-1.5 w-full bg-slate-300" />
-                            <div className="h-1.5 w-11/12 bg-slate-300" />
-                            <div className="h-1.5 w-4/5 bg-slate-200" />
-                            <div className="h-1.5 w-5/6 bg-slate-200" />
+                  <div className="mt-5 flex flex-col items-center justify-center rounded-2xl border border-white/10 bg-[#05070D] p-6">
+                    <span className="mb-3 rounded-full border border-[#00E5FF]/35 bg-[#00E5FF]/10 px-3 py-0.5 font-mono text-[11px] text-[#00E5FF]">
+                      Scale vs A3: {settings.paperSize} — {sheetWMm} × {sheetHMm} mm ({settings.orientation})
+                    </span>
+                    <div className="flex h-[296px] w-[296px] items-center justify-center rounded-xl border border-dashed border-white/20 bg-white/[0.02]">
+                      <div
+                        style={{
+                          width: `${Math.round(sheetWMm * modalScale)}px`,
+                          height: `${Math.round(sheetHMm * modalScale)}px`,
+                        }}
+                        className={`relative flex flex-col justify-between rounded-[3px] bg-[#F5F7FA] text-[#05070D] shadow-2xl transition-all duration-300 ${
+                          settings.margins === 'normal' ? 'p-4' : settings.margins === 'narrow' ? 'p-2' : 'p-0.5'
+                        } ${settings.colorMode === 'bw' || !printer.supportsColor ? 'grayscale' : ''}`}
+                      >
+                        <div className="flex h-full flex-col justify-between overflow-hidden rounded-sm border border-dashed border-[#2563FF]/50 p-2">
+                          <div>
+                            <div className="h-2.5 w-full rounded-sm" style={{ background: doc.accentColor }} />
+                            <div className="mt-2 truncate text-[10px] font-bold">{doc.previewTitle}</div>
+                            <div className="mt-0.5 truncate text-[8px] text-slate-500">{doc.previewSubtitle}</div>
+                            <div className="mt-2.5 space-y-1">
+                              <div className="h-1 w-full bg-slate-300" />
+                              <div className="h-1 w-11/12 bg-slate-300" />
+                              <div className="h-1 w-4/5 bg-slate-200" />
+                              <div className="h-1 w-5/6 bg-slate-200" />
+                            </div>
                           </div>
-                        </div>
-                        <div className="flex items-center justify-between border-t border-slate-200 pt-2 text-[9px] text-slate-500">
-                          <span>CampusInk Preview</span>
-                          <span>{doc.pages}p • {settings.pageRangeType}</span>
+                          <div className="flex items-center justify-between border-t border-slate-200 pt-1 text-[8px] text-slate-500">
+                            <span>{settings.paperSize}</span>
+                            <span>{doc.pages}p • {settings.pageRangeType}</span>
+                          </div>
                         </div>
                       </div>
                     </div>
