@@ -1,7 +1,7 @@
 export interface PlatformTarget {
   id: 'windows' | 'macos' | 'linux' | 'android';
   name: string;
-  status: 'primary' | 'planned' | 'not-required';
+  status: 'primary' | 'available' | 'planned' | 'not-required';
   badge: string;
   description: string;
 }
@@ -15,28 +15,46 @@ export interface DownloadConfig {
   supportedOperatingSystems: string[];
   sha256Checksum: string;
   downloadAvailable: boolean;
+  androidApkUrl: string;
+  androidApkSize: string;
+  androidApkSha256: string;
+  androidApkAvailable: boolean;
   releaseNotesUrl: string;
   platforms: PlatformTarget[];
 }
 
 export const DOWNLOAD_CONFIG: DownloadConfig = {
   applicationName: 'CampusInk Desktop Station',
-  currentVersion: '1.0.0-preview',
-  installerUrl: '/downloads/CampusInk-Setup.exe',
-  installerFileSize: 'Pending final build',
-  releaseDate: 'Coming Soon',
+  currentVersion: '1.0.0',
+  installerUrl: import.meta.env.DEV
+    ? '/downloads/CampusInk-Setup.exe'
+    : 'https://github.com/Shashankgoud05/CampusInk-Website/releases/download/v1.0.0/CampusInk-Setup.exe',
+  installerFileSize: '34.9 MB',
+  releaseDate: '2026-12-29',
   supportedOperatingSystems: ['Windows 10 (64-bit)', 'Windows 11 (64-bit)'],
-  sha256Checksum: 'Will be published with the signed Windows installer',
-  downloadAvailable: false,
+  sha256Checksum: '4BEEC0775E11B1F01A4C59A46D55093D00D189E05354827D1C5EA41DD74819C9',
+  downloadAvailable: true,
+  androidApkUrl: '/downloads/CampusInk.apk',
+  androidApkSize: '16.5 KB',
+  androidApkSha256: '6C9EF35834635B18CCCD31956F32D2789C87423667845F1D8CCDA9AD1DBAEFB3',
+  androidApkAvailable: true,
   releaseNotesUrl: '/release-notes',
   platforms: [
     {
       id: 'windows',
       name: 'Windows',
       status: 'primary',
-      badge: 'Primary Target',
+      badge: 'Available Now (.exe)',
       description:
-        'Standalone 64-bit desktop application launching in its own independent window without opening a browser.',
+        'Standalone 64-bit desktop station launching in its own independent window with Windows Print Spooler integration.',
+    },
+    {
+      id: 'android',
+      name: 'Android',
+      status: 'available',
+      badge: 'APK Available + Browser',
+      description:
+        'Download the lightweight Android companion APK with built-in QR scanner & file uploader, or print directly from your mobile browser without any app.',
     },
     {
       id: 'macos',
@@ -51,14 +69,6 @@ export const DOWNLOAD_CONFIG: DownloadConfig = {
       status: 'planned',
       badge: 'Planned',
       description: 'CUPS-integrated desktop station package planned for Ubuntu, Debian, and Fedora.',
-    },
-    {
-      id: 'android',
-      name: 'Android / iOS',
-      status: 'not-required',
-      badge: 'No App Required',
-      description:
-        'Mobile users print directly from their existing mobile browser by scanning the session QR code—no APK or App Store install needed.',
     },
   ],
 };

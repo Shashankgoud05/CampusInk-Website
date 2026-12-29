@@ -1,0 +1,316 @@
+DESKTOP_HTML = """<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>CampusInk Desktop Station</title>
+<style>
+  :root {
+    --bg: #05070D;
+    --card: #0B1020;
+    --border: rgba(191,200,214,0.16);
+    --cyan: #00E5FF;
+    --blue: #2563FF;
+    --green: #22E6A1;
+    --text: #F5F7FA;
+    --muted: #BFC8D6;
+  }
+  * { box-sizing: border-box; font-family: "Segoe UI", system-ui, -apple-system, sans-serif; }
+  body { margin: 0; background: var(--bg); color: var(--text); padding: 20px; }
+  .topbar { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border); padding-bottom: 14px; margin-bottom: 20px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-size: 20px; font-weight: 700; }
+  .brand span { color: var(--cyan); }
+  .badge { background: rgba(34,230,161,0.14); color: var(--green); border: 1px solid rgba(34,230,161,0.35); padding: 5px 12px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+  .grid { display: grid; grid-template-columns: 1.1fr 0.9fr; gap: 18px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 18px; }
+  h2 { margin: 0 0 12px; font-size: 14px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--cyan); }
+  select, button { font-size: 13px; border-radius: 10px; }
+  select { width: 100%; background: #05070D; color: var(--text); border: 1px solid var(--border); padding: 10px 12px; margin-bottom: 12px; }
+  .diag { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .diag-item { background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.07); border-radius: 10px; padding: 9px 11px; }
+  .diag-label { font-size: 11px; color: var(--muted); }
+  .diag-val { font-size: 13px; font-weight: 600; margin-top: 2px; }
+  .qr-box { display: flex; flex-direction: column; align-items: center; text-align: center; }
+  .qr-frame { background: #F5F7FA; padding: 12px; border-radius: 14px; margin: 10px 0; }
+  .qr-frame img { width: 210px; height: 210px; display: block; }
+  .url-pill { background: #05070D; border: 1px solid var(--border); padding: 7px 11px; border-radius: 8px; font-family: Consolas, monospace; font-size: 12px; color: var(--cyan); word-break: break-all; margin: 6px 0 10px; }
+  .btn-row { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-top: 6px; }
+  button { cursor: pointer; border: 1px solid var(--border); background: rgba(255,255,255,0.06); color: var(--text); padding: 8px 14px; font-weight: 600; transition: 0.15s; }
+  button:hover { border-color: var(--cyan); }
+  button.primary { background: var(--blue); border-color: var(--blue); }
+  .queue { margin-top: 18px; }
+  .job-row { display: flex; justify-content: space-between; align-items: center; padding: 9px 12px; background: rgba(255,255,255,0.03); border-radius: 10px; margin-top: 6px; font-size: 12px; }
+  .status-done { color: var(--green); font-weight: 600; }
+  .status-err { color: #F87171; font-weight: 600; }
+  .note { font-size: 11px; color: var(--muted); margin-top: 8px; line-height: 1.45; }
+</style>
+</head>
+<body>
+  <div class="topbar">
+    <div class="brand">Campus<span>Ink</span> Desktop Station</div>
+    <div class="badge" id="stationBadge">Station Ready</div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>Connected Printer &amp; Diagnostics</h2>
+      <select id="printerSelect" onchange="selectPrinter()"></select>
+      <div class="diag">
+        <div class="diag-item"><div class="diag-label">Status</div><div class="diag-val" id="dStatus">—</div></div>
+        <div class="diag-item"><div class="diag-label">Connection</div><div class="diag-val" id="dConn">—</div></div>
+        <div class="diag-item"><div class="diag-label">Color Support</div><div class="diag-val" id="dColor">—</div></div>
+        <div class="diag-item"><div class="diag-label">Duplex</div><div class="diag-val" id="dDuplex">—</div></div>
+        <div class="diag-item"><div class="diag-label">Spooler Port</div><div class="diag-val" id="dPort">—</div></div>
+        <div class="diag-item"><div class="diag-label">Session Cleanup</div><div class="diag-val" style="color:var(--green)">Auto-Delete On</div></div>
+      </div>
+      <div class="btn-row" style="justify-content:flex-start; margin-top:14px;">
+        <button onclick="refreshPrinters()">Refresh Printers</button>
+        <button onclick="openMobileLocal()">Test Upload on This PC</button>
+      </div>
+      <p class="note">Keep your phone and this Windows PC on the same Wi-Fi / hotspot. Uploaded files are processed locally and removed automatically after spooling.</p>
+    </div>
+
+    <div class="card qr-box">
+      <h2>Scan From Smartphone</h2>
+      <div class="qr-frame"><img id="qrImg" alt="Session QR Code" /></div>
+      <div class="url-pill" id="sessionUrl">Loading...</div>
+      <div style="font-size:12px; color:var(--muted);">Session resets in <b id="timer" style="color:var(--cyan)">10:00</b> • Connected devices: <b id="devCount">0</b></div>
+      <div class="btn-row">
+        <button class="primary" onclick="refreshSession()">Refresh Session QR</button>
+        <button onclick="copyUrl()">Copy URL</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="card queue">
+    <h2>Live Print Queue &amp; Session Activity</h2>
+    <div id="jobsList"><div class="note">Waiting for mobile uploads...</div></div>
+  </div>
+
+<script>
+let state = null;
+async function loadState() {
+  const res = await fetch('/api/desktop/state');
+  state = await res.json();
+  renderState();
+}
+function renderState() {
+  if (!state) return;
+  const sel = document.getElementById('printerSelect');
+  const current = sel.value || state.selectedPrinter;
+  sel.innerHTML = state.printers.map(p => `<option value="${p.name}" ${p.name === state.selectedPrinter ? 'selected' : ''}>${p.name} (${p.connection})</option>`).join('');
+  const active = state.printers.find(p => p.name === state.selectedPrinter) || state.printers[0];
+  if (active) {
+    document.getElementById('dStatus').textContent = active.status;
+    document.getElementById('dConn').textContent = active.connection;
+    document.getElementById('dColor').textContent = active.supportsColor ? 'Available' : 'Mono Only';
+    document.getElementById('dDuplex').textContent = active.supportsDuplex ? 'Supported' : 'Manual';
+    document.getElementById('dPort').textContent = active.port || 'Local';
+  }
+  document.getElementById('qrImg').src = '/api/qr.png?t=' + state.token;
+  document.getElementById('sessionUrl').textContent = state.mobileUrl;
+  document.getElementById('devCount').textContent = state.connectedDevices;
+  const mins = Math.floor(state.secondsRemaining / 60);
+  const secs = String(state.secondsRemaining % 60).padStart(2, '0');
+  document.getElementById('timer').textContent = `${mins}:${secs}`;
+
+  const jobsEl = document.getElementById('jobsList');
+  if (!state.jobs.length) {
+    jobsEl.innerHTML = '<div class="note">No jobs in this session yet. Scan the QR code from your smartphone to upload PDF, JPG, or PNG files.</div>';
+  } else {
+    jobsEl.innerHTML = state.jobs.map(j => `
+      <div class="job-row">
+        <div><b>${j.filename}</b> • ${j.printer} (${j.pages}p × ${j.copies})</div>
+        <div class="${j.status === 'Error' ? 'status-err' : 'status-done'}">${j.status}${j.detail ? ' — ' + j.detail : ''}</div>
+      </div>
+    `).join('');
+  }
+}
+async function selectPrinter() {
+  const name = document.getElementById('printerSelect').value;
+  await fetch('/api/desktop/select-printer', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ printer: name }) });
+  loadState();
+}
+async function refreshPrinters() {
+  await fetch('/api/desktop/refresh-printers', { method: 'POST' });
+  loadState();
+}
+async function refreshSession() {
+  await fetch('/api/desktop/refresh-session', { method: 'POST' });
+  loadState();
+}
+function copyUrl() {
+  if (state) navigator.clipboard?.writeText(state.mobileUrl);
+}
+function openMobileLocal() {
+  if (state) window.open('/s/' + state.token, '_blank');
+}
+loadState();
+setInterval(loadState, 1500);
+</script>
+</body>
+</html>
+"""
+
+MOBILE_HTML = """<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+<title>CampusInk Mobile Print</title>
+<style>
+  :root { --bg:#05070D; --card:#0B1020; --cyan:#00E5FF; --blue:#2563FF; --green:#22E6A1; --text:#F5F7FA; --muted:#BFC8D6; }
+  * { box-sizing:border-box; font-family: system-ui, -apple-system, sans-serif; }
+  body { margin:0; background:var(--bg); color:var(--text); padding:16px; max-width:540px; margin-inline:auto; }
+  .header { display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; }
+  .brand { font-size:20px; font-weight:800; }
+  .brand span { color:var(--cyan); }
+  .pill { background:rgba(34,230,161,0.16); color:var(--green); padding:4px 10px; border-radius:999px; font-size:11px; font-weight:600; }
+  .card { background:var(--card); border:1px solid rgba(191,200,214,0.16); border-radius:16px; padding:16px; margin-bottom:14px; }
+  label { display:block; font-size:12px; color:var(--muted); margin-bottom:5px; }
+  select, input[type="number"], input[type="text"] { width:100%; background:#05070D; color:var(--text); border:1px solid rgba(191,200,214,0.2); border-radius:10px; padding:10px; font-size:14px; margin-bottom:10px; }
+  .upload-box { border:2px dashed rgba(0,229,255,0.45); border-radius:14px; padding:22px 14px; text-align:center; background:rgba(0,229,255,0.05); cursor:pointer; }
+  .upload-box input { display:none; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .file-item { background:rgba(255,255,255,0.04); padding:8px 10px; border-radius:8px; font-size:12px; margin-top:6px; display:flex; justify-content:space-between; }
+  .print-btn { width:100%; background:var(--blue); color:var(--text); border:none; border-radius:14px; padding:15px; font-size:16px; font-weight:700; cursor:pointer; }
+  .print-btn:disabled { opacity:0.5; }
+  .status { margin-top:12px; font-size:13px; padding:12px; border-radius:12px; display:none; }
+  .status.ok { display:block; background:rgba(34,230,161,0.15); color:var(--green); border:1px solid rgba(34,230,161,0.35); }
+  .status.err { display:block; background:rgba(248,113,113,0.15); color:#FCA5A5; border:1px solid rgba(248,113,113,0.35); }
+</style>
+</head>
+<body>
+  <div class="header">
+    <div class="brand">Campus<span>Ink</span></div>
+    <div class="pill">Connected</div>
+  </div>
+
+  <div class="card">
+    <div style="font-size:11px; color:var(--muted);">ACTIVE PRINTER</div>
+    <div style="font-size:15px; font-weight:700; margin-top:2px;" id="printerTitle">__PRINTER_NAME__</div>
+  </div>
+
+  <div class="card">
+    <label>1. Upload Documents (PDF, JPG, PNG)</label>
+    <label class="upload-box">
+      <input type="file" id="fileInput" multiple accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/*" onchange="onFilesChanged()" />
+      <div style="font-weight:700; color:var(--cyan);">Tap to Choose PDF or Images</div>
+      <div style="font-size:12px; color:var(--muted); margin-top:4px;">Supports single or multiple files</div>
+    </label>
+    <div id="fileList"></div>
+  </div>
+
+  <div class="card">
+    <label>2. Print Settings</label>
+    <div class="grid2">
+      <div>
+        <label>Paper Size</label>
+        <select id="paperSize"><option>A4</option><option>Letter</option><option>Legal</option><option>A3</option></select>
+      </div>
+      <div>
+        <label>Orientation</label>
+        <select id="orientation"><option value="portrait">Portrait</option><option value="landscape">Landscape</option></select>
+      </div>
+      <div>
+        <label>Color Mode</label>
+        <select id="colorMode"><option value="color">Color</option><option value="bw">Black &amp; White</option></select>
+      </div>
+      <div>
+        <label>Copies</label>
+        <input type="number" id="copies" value="1" min="1" max="50" />
+      </div>
+      <div>
+        <label>Page Range</label>
+        <select id="pageRangeType" onchange="toggleCustomRange()">
+          <option value="all">All Pages</option>
+          <option value="odd">Odd Pages</option>
+          <option value="even">Even Pages</option>
+          <option value="custom">Custom</option>
+        </select>
+      </div>
+      <div>
+        <label>Scaling</label>
+        <select id="scaleMode"><option value="fit">Fit to Page</option><option value="actual">Actual Size</option></select>
+      </div>
+    </div>
+    <div id="customRangeWrap" style="display:none;">
+      <label>Custom Pages (e.g. 1-3,5)</label>
+      <input type="text" id="customRange" placeholder="1-3,5" />
+    </div>
+    <div class="grid2">
+      <div>
+        <label>Margins</label>
+        <select id="margins"><option value="normal">Normal</option><option value="narrow">Narrow</option><option value="none">None</option></select>
+      </div>
+      <div>
+        <label>Duplex</label>
+        <select id="duplex"><option value="false">Single-Sided</option><option value="true">Double-Sided</option></select>
+      </div>
+    </div>
+  </div>
+
+  <button class="print-btn" id="printBtn" onclick="submitPrint()">PRINT DOCUMENT</button>
+  <div class="status" id="statusBox"></div>
+
+<script>
+const TOKEN = "__TOKEN__";
+function toggleCustomRange() {
+  const v = document.getElementById('pageRangeType').value;
+  document.getElementById('customRangeWrap').style.display = v === 'custom' ? 'block' : 'none';
+}
+function onFilesChanged() {
+  const files = document.getElementById('fileInput').files;
+  const list = document.getElementById('fileList');
+  list.innerHTML = Array.from(files).map(f => `<div class="file-item"><span>${f.name}</span><span>${Math.max(1, Math.round(f.size/1024))} KB</span></div>`).join('');
+}
+async function submitPrint() {
+  const files = document.getElementById('fileInput').files;
+  const statusBox = document.getElementById('statusBox');
+  if (!files.length) {
+    statusBox.className = 'status err';
+    statusBox.textContent = 'Please select at least one PDF, JPG, or PNG file.';
+    return;
+  }
+  const btn = document.getElementById('printBtn');
+  btn.disabled = true;
+  btn.textContent = 'SENDING TO PRINTER...';
+  statusBox.className = 'status';
+  try {
+    const fd = new FormData();
+    fd.append('token', TOKEN);
+    fd.append('options', JSON.stringify({
+      paperSize: document.getElementById('paperSize').value,
+      orientation: document.getElementById('orientation').value,
+      colorMode: document.getElementById('colorMode').value,
+      copies: Number(document.getElementById('copies').value || 1),
+      margins: document.getElementById('margins').value,
+      pageRangeType: document.getElementById('pageRangeType').value,
+      customRange: document.getElementById('customRange').value,
+      scaleMode: document.getElementById('scaleMode').value,
+      duplex: document.getElementById('duplex').value === 'true'
+    }));
+    for (const f of files) fd.append('files', f);
+
+    const res = await fetch('/api/print', { method: 'POST', body: fd });
+    const data = await res.json();
+    if (res.ok && data.ok) {
+      statusBox.className = 'status ok';
+      statusBox.textContent = data.message + ' Temporary files were automatically cleared.';
+      document.getElementById('fileInput').value = '';
+      document.getElementById('fileList').innerHTML = '';
+    } else {
+      throw new Error(data.error || 'Print failed');
+    }
+  } catch (err) {
+    statusBox.className = 'status err';
+    statusBox.textContent = 'Error: ' + err.message;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'PRINT DOCUMENT';
+  }
+}
+</script>
+</body>
+</html>
+"""

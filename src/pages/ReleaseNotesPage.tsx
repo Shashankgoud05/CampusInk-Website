@@ -13,8 +13,10 @@ export const ReleaseNotesPage: React.FC = () => {
       </h1>
       <p className="mt-3 text-base text-[#BFC8D6]">
         Current installer status:{' '}
-        <span className="font-semibold text-[#00E5FF]">
-          {DOWNLOAD_CONFIG.downloadAvailable ? DOWNLOAD_CONFIG.currentVersion : 'Download coming soon'}
+        <span className="font-semibold text-[#22E6A1]">
+          {DOWNLOAD_CONFIG.downloadAvailable
+            ? `v${DOWNLOAD_CONFIG.currentVersion} Available (Windows EXE & Android APK)`
+            : 'Download coming soon'}
         </span>
       </p>
 

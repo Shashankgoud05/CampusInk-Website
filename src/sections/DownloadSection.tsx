@@ -19,7 +19,7 @@ export const DownloadSection: React.FC = () => {
           {/* Left: Software Info & Download Controls */}
           <div className="lg:col-span-6">
             <span className="font-mono text-xs font-semibold tracking-widest text-[#00E5FF] uppercase">
-              Standalone Desktop Station
+              Desktop Station &amp; Companion APK
             </span>
             <h2 className="mt-2 font-display text-3xl font-bold tracking-tight text-[#F5F7FA] sm:text-5xl">
               Your printing station
@@ -27,22 +27,22 @@ export const DownloadSection: React.FC = () => {
               <span className="text-gradient-cyan">starts here.</span>
             </h2>
             <p className="mt-4 text-sm leading-relaxed text-[#BFC8D6] sm:text-base">
-              CampusInk runs as an independent, standalone Windows desktop application—launching in
-              its own native window without opening Google Chrome. Mobile users require zero app or
-              APK installation.
+              Install the standalone CampusInk Windows desktop station to host your printer in its
+              own independent window. On mobile, print right from your smartphone browser or use
+              our lightweight Android companion APK.
             </p>
 
-            {/* Primary Download Button / Coming Soon State */}
-            <div className="mt-8 flex flex-wrap items-center gap-4">
+            {/* Primary Download Buttons: Windows EXE + Android APK */}
+            <div className="mt-8 flex flex-wrap items-center gap-3.5">
               {DOWNLOAD_CONFIG.downloadAvailable ? (
                 <a
                   href={DOWNLOAD_CONFIG.installerUrl}
-                  download
+                  download="CampusInk-Setup.exe"
                   onClick={() => playClickTone(760)}
-                  className="inline-flex items-center gap-2.5 rounded-xl bg-[#2563FF] px-6 py-4 text-sm font-semibold text-[#F5F7FA] shadow-[0_0_32px_rgba(37,99,255,0.45)] transition hover:bg-[#3B76FF]"
+                  className="inline-flex items-center gap-2.5 rounded-xl bg-[#2563FF] px-5 py-4 text-sm font-semibold text-[#F5F7FA] shadow-[0_0_32px_rgba(37,99,255,0.45)] transition hover:bg-[#3B76FF]"
                 >
                   <Download className="h-4 w-4" />
-                  <span>Download CampusInk for Windows</span>
+                  <span>Download for Windows ({DOWNLOAD_CONFIG.installerFileSize})</span>
                 </a>
               ) : (
                 <div className="glass-panel-strong flex flex-wrap items-center gap-3 rounded-2xl px-5 py-4">
@@ -60,9 +60,21 @@ export const DownloadSection: React.FC = () => {
                 </div>
               )}
 
+              {DOWNLOAD_CONFIG.androidApkAvailable && (
+                <a
+                  href={DOWNLOAD_CONFIG.androidApkUrl}
+                  download="CampusInk.apk"
+                  onClick={() => playClickTone(820)}
+                  className="inline-flex items-center gap-2.5 rounded-xl border border-[#22E6A1]/50 bg-[#22E6A1]/15 px-5 py-4 text-sm font-semibold text-[#22E6A1] transition hover:bg-[#22E6A1]/25"
+                >
+                  <Smartphone className="h-4 w-4" />
+                  <span>Download Android APK ({DOWNLOAD_CONFIG.androidApkSize})</span>
+                </a>
+              )}
+
               <Link
                 to="/release-notes"
-                className="rounded-xl border border-white/15 bg-white/5 px-5 py-3.5 text-xs font-semibold text-[#F5F7FA] transition hover:border-[#00E5FF]/50"
+                className="rounded-xl border border-white/15 bg-white/5 px-4 py-3.5 text-xs font-semibold text-[#F5F7FA] transition hover:border-[#00E5FF]/50"
               >
                 Release Notes
               </Link>
@@ -71,19 +83,27 @@ export const DownloadSection: React.FC = () => {
             {/* Installer Metadata */}
             <div className="mt-6 grid grid-cols-2 gap-3 text-xs sm:grid-cols-3">
               <div className="rounded-xl border border-white/10 bg-[#0B1020]/50 p-3">
-                <div className="text-[10px] text-[#BFC8D6]">Version</div>
+                <div className="text-[10px] text-[#BFC8D6]">Version / Release</div>
                 <div className="mt-0.5 font-mono font-semibold text-[#F5F7FA]">
-                  {DOWNLOAD_CONFIG.currentVersion}
+                  v{DOWNLOAD_CONFIG.currentVersion} • {DOWNLOAD_CONFIG.releaseDate}
                 </div>
               </div>
               <div className="rounded-xl border border-white/10 bg-[#0B1020]/50 p-3">
-                <div className="text-[10px] text-[#BFC8D6]">Target OS</div>
-                <div className="mt-0.5 font-semibold text-[#F5F7FA]">Windows 10/11 64-bit</div>
+                <div className="text-[10px] text-[#BFC8D6]">Windows SHA-256</div>
+                <div
+                  title={DOWNLOAD_CONFIG.sha256Checksum}
+                  className="mt-0.5 truncate font-mono text-[11px] text-[#00E5FF]"
+                >
+                  {DOWNLOAD_CONFIG.sha256Checksum}
+                </div>
               </div>
               <div className="col-span-2 rounded-xl border border-white/10 bg-[#0B1020]/50 p-3 sm:col-span-1">
-                <div className="text-[10px] text-[#BFC8D6]">SHA-256</div>
-                <div className="mt-0.5 truncate font-mono text-[11px] text-[#00E5FF]">
-                  {DOWNLOAD_CONFIG.sha256Checksum}
+                <div className="text-[10px] text-[#BFC8D6]">Android APK SHA-256</div>
+                <div
+                  title={DOWNLOAD_CONFIG.androidApkSha256}
+                  className="mt-0.5 truncate font-mono text-[11px] text-[#22E6A1]"
+                >
+                  {DOWNLOAD_CONFIG.androidApkSha256}
                 </div>
               </div>
             </div>
@@ -108,7 +128,7 @@ export const DownloadSection: React.FC = () => {
                       className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
                         plat.status === 'primary'
                           ? 'bg-[#2563FF]/25 text-[#00E5FF]'
-                          : plat.status === 'not-required'
+                          : plat.status === 'available' || plat.status === 'not-required'
                           ? 'bg-[#22E6A1]/20 text-[#22E6A1]'
                           : 'bg-white/10 text-[#BFC8D6]'
                       }`}

@@ -1,0 +1,57 @@
+name: Build & Release CampusInk Installers
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'desktop/**'
+      - 'public/downloads/CampusInk.apk'
+      - '.github/workflows/release-desktop.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-installer:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install pyinstaller pywin32 pypdfium2 pillow qrcode pywebview pystray
+
+      - name: Install NSIS
+        run: choco install nsis -y
+
+      - name: Build CampusInk.exe and CampusInk-Setup.exe
+        working-directory: desktop
+        run: |
+          python make_icon.py
+          pyinstaller --noconfirm --onefile --windowed --icon=campusink.ico --name=CampusInk --hidden-import=clr_loader --hidden-import=pythonnet --hidden-import=win32timezone app.py
+          "C:\Program Files (x86)\NSIS\makensis.exe" installer.nsi
+
+      - name: Publish Release v1.0.0
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0
+          name: CampusInk v1.0.0
+          draft: false
+          prerelease: false
+          body: |
+            CampusInk v1.0.0 Standalone Windows Desktop Station & Android Companion APK.
+            - `CampusInk-Setup.exe`: Windows 10/11 (64-bit) standalone installer
+            - `CampusInk.apk`: Android companion app (built with Android SDK 34, v2/v3 signed)
+          files: |
+            desktop/CampusInk-Setup.exe
+            public/downloads/CampusInk.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

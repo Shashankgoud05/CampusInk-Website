@@ -354,14 +354,14 @@ export const FAQ_ITEMS: FAQItem[] = [
 
 export const RELEASE_NOTES: ReleaseNoteEntry[] = [
   {
-    version: '1.0.0-preview',
-    date: 'Upcoming Release',
+    version: '1.0.0',
+    date: '2026-12-29',
     status: 'upcoming',
     highlights: [
-      'Standalone Windows 10/11 (64-bit) desktop station running in an independent native window',
-      'Automatic Windows print spooler detection for USB, Wi-Fi, and network printers',
-      'Dynamic per-session QR code generation with automatic session cleanup',
-      'Mobile browser upload supporting PDF, JPG, and PNG with live print customization',
+      'Standalone Windows 10/11 (64-bit) desktop station installer (CampusInk-Setup.exe) launching in its own native window',
+      'Automatic Windows print spooler detection for USB, Wi-Fi, and network printers with GDI print spooling',
+      'Dynamic per-session QR code generation with automatic temporary file cleanup',
+      'Lightweight Android companion APK (CampusInk.apk) with QR scanner & file uploader, alongside zero-install mobile browser printing',
     ],
   },
   {
