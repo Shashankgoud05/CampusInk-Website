@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 LOG_PATH = os.path.join(tempfile.gettempdir(), "campusink_station.log")
 CONFIG_DIR = os.path.join(os.environ.get("LOCALAPPDATA", tempfile.gettempdir()), "CampusInk")
 CONFIG_FILE = os.path.join(CONFIG_DIR, "settings.json")
-DEFAULT_RELAY_URL = os.environ.get("CAMPUSINK_RELAY_URL", "https://campusink-website.onrender.com").rstrip("/")
+DEFAULT_RELAY_URL = os.environ.get("CAMPUSINK_RELAY_URL", "https://campusink-relay.onrender.com").rstrip("/")
 
 
 def _log(msg: str):

@@ -307,8 +307,8 @@ function serveStaticFile(reqPath, res) {
     target = path.join(DIST_DIR, 'index.html');
   }
   if (!fs.existsSync(target)) {
-    res.writeHead(404);
-    res.end('Not found');
+    res.writeHead(302, { Location: 'https://campusink-website.onrender.com' + clean });
+    res.end();
     return;
   }
   const ext = path.extname(target).toLowerCase();
