@@ -290,14 +290,17 @@ MOBILE_HTML = """<!DOCTYPE html>
       <div>
         <label>Paper Size</label>
         <select id="paperSize" onchange="schedulePreview()">
-          <option value="A4">A4 (210×297mm)</option>
-          <option value="Letter">Letter</option>
-          <option value="Legal">Legal</option>
+          <option value="A4">A4</option>
           <option value="A3">A3</option>
           <option value="A5">A5</option>
+          <option value="B4">B4</option>
           <option value="B5">B5</option>
           <option value="Executive">Executive</option>
-          <option value="4x6">4×6 Photo</option>
+          <option value="L35x5">L, 3.5×5 inch</option>
+          <option value="Ledger">Ledger</option>
+          <option value="Legal">Legal</option>
+          <option value="Letter">Letter</option>
+          <option value="4x6">Photo, 4×6 inch</option>
         </select>
       </div>
       <div>
@@ -319,33 +322,43 @@ MOBILE_HTML = """<!DOCTYPE html>
       <div>
         <label>Page Range</label>
         <select id="pageRangeType" onchange="toggleCustomRange(); schedulePreview();">
-          <option value="all">All Pages</option>
-          <option value="odd">Odd Pages</option>
-          <option value="even">Even Pages</option>
-          <option value="custom">Custom</option>
+          <option value="all">All</option>
+          <option value="odd">Odd</option>
+          <option value="even">Even</option>
+          <option value="selected">Selected</option>
+          <option value="custom">Range</option>
         </select>
       </div>
       <div>
-        <label>Duplex (2-Sided)</label>
+        <label>Double-Sided Printing</label>
         <select id="duplex" onchange="schedulePreview()">
-          <option value="off">Single-Sided</option>
-          <option value="long">Long-Edge Flip</option>
-          <option value="short">Short-Edge Flip</option>
+          <option value="off">One side only</option>
+          <option value="long">Both sides (Long-Edge)</option>
+          <option value="short">Both sides (Short-Edge)</option>
+          <option value="manual">Manually</option>
         </select>
       </div>
     </div>
     <div id="customRangeWrap" style="display:none;">
-      <label>Custom Pages (e.g. 1-3,5)</label>
+      <label id="customRangeLabel">Custom Pages (e.g. 1-3,5)</label>
       <input type="text" id="customRange" placeholder="1-3,5" oninput="schedulePreview()" />
     </div>
 
     <details style="margin-top:8px; border-top:1px solid rgba(191,200,214,0.14); padding-top:10px;">
-      <summary style="font-size:12px; font-weight:700; color:var(--cyan); cursor:pointer; margin-bottom:10px;">More Print Options (N-Up, Quality, Tray, Scale, Brightness)</summary>
+      <summary style="font-size:12px; font-weight:700; color:var(--cyan); cursor:pointer; margin-bottom:10px;">More Print Options (Multi-Page, Position, Scaling, Margins, Output Mode)</summary>
       <div class="grid2">
         <div>
-          <label>Pages per Sheet (N-Up)</label>
+          <label>Multi-Page Printing</label>
+          <select id="multiPageMode" onchange="toggleMultiPage(); schedulePreview();">
+            <option value="single">Singly</option>
+            <option value="multiple">Multiple</option>
+            <option value="poster">Poster (2×2 Tile)</option>
+            <option value="booklet">Booklet</option>
+          </select>
+        </div>
+        <div id="nupWrap" style="display:none;">
+          <label>Pages per Sheet</label>
           <select id="pagesPerSheet" onchange="schedulePreview()">
-            <option value="1">1 page / sheet</option>
             <option value="2">2 pages / sheet</option>
             <option value="4">4 pages / sheet</option>
             <option value="6">6 pages / sheet</option>
@@ -353,12 +366,13 @@ MOBILE_HTML = """<!DOCTYPE html>
           </select>
         </div>
         <div>
-          <label>Scaling</label>
+          <label>Page Scaling</label>
           <select id="scaleMode" onchange="toggleCustomScale(); schedulePreview();">
-            <option value="fit">Fit to Page</option>
+            <option value="fit">Scale to fit</option>
+            <option value="shrink">Shrink to fit</option>
+            <option value="actual">Actual size</option>
             <option value="fill">Fill / Cover</option>
-            <option value="actual">Actual Size</option>
-            <option value="custom">Custom %</option>
+            <option value="custom">Custom scaling</option>
           </select>
         </div>
         <div id="customScaleWrap" style="display:none; grid-column:span 2;">
@@ -368,18 +382,33 @@ MOBILE_HTML = """<!DOCTYPE html>
         <div>
           <label>Margins</label>
           <select id="margins" onchange="schedulePreview()">
-            <option value="normal">Normal</option>
-            <option value="narrow">Narrow</option>
-            <option value="wide">Wide</option>
-            <option value="none">None (Borderless)</option>
+            <option value="normal">Normal margins</option>
+            <option value="printable">By printable area</option>
+            <option value="narrow">Narrow margins</option>
+            <option value="wide">Wide margins</option>
+            <option value="none">No margins</option>
           </select>
         </div>
         <div>
-          <label>Print Quality</label>
+          <label>Position</label>
+          <select id="position" onchange="schedulePreview()">
+            <option value="center">Center</option>
+            <option value="top-left">Top left</option>
+            <option value="top-middle">Top middle</option>
+            <option value="top-right">Top right</option>
+            <option value="middle-left">Middle left</option>
+            <option value="middle-right">Middle right</option>
+            <option value="bottom-left">Bottom left</option>
+            <option value="bottom-middle">Bottom middle</option>
+            <option value="bottom-right">Bottom right</option>
+          </select>
+        </div>
+        <div>
+          <label>Output Mode</label>
           <select id="quality">
-            <option value="draft">Draft (150 DPI)</option>
-            <option value="normal" selected>Normal (300 DPI)</option>
-            <option value="high">High (600 DPI)</option>
+            <option value="draft">Draft</option>
+            <option value="normal" selected>Normal</option>
+            <option value="high">High</option>
           </select>
         </div>
         <div>
@@ -509,6 +538,7 @@ pollPrinterStatus();
 setInterval(pollPrinterStatus, 2500);
 
 function getOptions() {
+  const multiMode = document.getElementById('multiPageMode').value;
   return {
     paperSize: document.getElementById('paperSize').value,
     orientation: document.getElementById('orientation').value,
@@ -517,12 +547,14 @@ function getOptions() {
     collate: document.getElementById('collate').checked,
     reverseOrder: document.getElementById('reverseOrder').checked,
     margins: document.getElementById('margins').value,
+    position: document.getElementById('position').value,
     pageRangeType: document.getElementById('pageRangeType').value,
     customRange: document.getElementById('customRange').value,
     scaleMode: document.getElementById('scaleMode').value,
     scalePercent: Math.max(25, Math.min(200, Number(document.getElementById('scalePercent').value || 100))),
     duplex: document.getElementById('duplex').value,
-    pagesPerSheet: Number(document.getElementById('pagesPerSheet').value || 1),
+    multiPageMode: multiMode,
+    pagesPerSheet: multiMode === 'multiple' ? Number(document.getElementById('pagesPerSheet').value || 2) : 1,
     pageBorder: document.getElementById('pageBorder').checked,
     quality: document.getElementById('quality').value,
     paperSource: document.getElementById('paperSource').value,
@@ -530,13 +562,30 @@ function getOptions() {
     contrast: Number(document.getElementById('contrast').value || 0)
   };
 }
+function toggleMultiPage() {
+  const v = document.getElementById('multiPageMode').value;
+  document.getElementById('nupWrap').style.display = v === 'multiple' ? 'block' : 'none';
+}
 function toggleCustomScale() {
   const v = document.getElementById('scaleMode').value;
   document.getElementById('customScaleWrap').style.display = v === 'custom' ? 'block' : 'none';
 }
 function toggleCustomRange() {
   const v = document.getElementById('pageRangeType').value;
-  document.getElementById('customRangeWrap').style.display = v === 'custom' ? 'block' : 'none';
+  const wrap = document.getElementById('customRangeWrap');
+  const lbl = document.getElementById('customRangeLabel');
+  const inp = document.getElementById('customRange');
+  if (v === 'custom') {
+    wrap.style.display = 'block';
+    lbl.textContent = 'Page Range (e.g. 1-3,5)';
+    inp.placeholder = '1-3,5';
+  } else if (v === 'selected') {
+    wrap.style.display = 'block';
+    lbl.textContent = 'Selected Pages (e.g. 1,3,4)';
+    inp.placeholder = '1,3,4';
+  } else {
+    wrap.style.display = 'none';
+  }
 }
 function escapeHtml(s) {
   return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
@@ -651,9 +700,9 @@ async function loadPreview() {
   }
 }
 const PAPER_MM = {
-  A4: [210, 297], Letter: [216, 279], Legal: [216, 356],
-  A3: [297, 420], A5: [148, 210], B5: [176, 250],
-  Executive: [184, 267], '4x6': [102, 152]
+  A4: [210, 297], Letter: [216, 279], Legal: [216, 356], Ledger: [279, 432],
+  A3: [297, 420], A5: [148, 210], B4: [250, 353], B5: [176, 250],
+  Executive: [184, 267], L35x5: [89, 127], '4x6': [102, 152]
 };
 function computeSheetBoxPx(data, boxW, boxH) {
   const base = PAPER_MM[data.paperSize] || [210, 297];
@@ -662,23 +711,29 @@ function computeSheetBoxPx(data, boxW, boxH) {
   if (!data.sheetWidthMm && data.orientation === 'landscape') {
     const tmp = wMm; wMm = hMm; hMm = tmp;
   }
-  const pxPerMm = Math.min(boxW / 420, boxH / 420);
+  const pxPerMm = Math.min(boxW / 432, boxH / 432);
   return {
     wMm, hMm,
-    pxW: Math.max(44, Math.round(wMm * pxPerMm)),
-    pxH: Math.max(44, Math.round(hMm * pxPerMm))
+    pxW: Math.max(40, Math.round(wMm * pxPerMm)),
+    pxH: Math.max(40, Math.round(hMm * pxPerMm))
   };
+}
+function formatPaperLabel(code) {
+  if (code === '4x6') return 'Photo, 4×6 inch';
+  if (code === 'L35x5') return 'L, 3.5×5 inch';
+  return code;
 }
 function renderCurrentPreviewPage() {
   const data = currentPreviewData;
   if (!data || !data.pages.length) return;
   const page = data.pages[currentPageIdx] || data.pages[0];
-  const marginPct = data.margins === 'normal' ? 4 : data.margins === 'narrow' ? 1.5 : data.margins === 'wide' ? 7 : 0;
+  const marginPct = data.margins === 'normal' ? 4 : data.margins === 'printable' ? 2.5 : data.margins === 'narrow' ? 1.5 : data.margins === 'wide' ? 7 : 0;
   const guideHtml = marginPct > 0
     ? `<div class="margin-guide" style="inset:${marginPct}%;"></div>`
     : '';
   const dim = computeSheetBoxPx(data, 238, 238);
-  const label = data.paperSize === '4x6' ? '4×6 Photo' : data.paperSize;
+  const label = formatPaperLabel(data.paperSize);
+  const modeLabel = data.multiPageMode === 'poster' ? 'Poster' : data.multiPageMode === 'booklet' ? 'Booklet' : data.multiPageMode === 'multiple' ? `${data.pagesPerSheet}-Up` : 'Singly';
   document.getElementById('sheetStage').innerHTML =
     `<div class="sheet-size-badge">${label} • ${dim.wMm} × ${dim.hMm} mm (${data.orientation})</div>` +
     `<div class="sheet-scale-box"><div class="sheet-wrap" style="width:${dim.pxW}px;height:${dim.pxH}px;"><img src="${page.dataUrl}" alt="Page ${page.pageNumber} Preview" />${guideHtml}</div></div>`;
@@ -689,11 +744,11 @@ function renderCurrentPreviewPage() {
   document.getElementById('nextPageBtn').disabled = currentPageIdx >= data.pages.length - 1;
   document.getElementById('pageCounter').textContent = `Sheet ${currentPageIdx + 1} / ${data.pages.length} (Page ${page.pageNumber})`;
 
-  const duplexLabel = data.duplex ? 'Double-Sided' : 'Single-Sided';
+  const duplexLabel = data.duplexMode === 'manual' ? 'Manual 2-Sided' : data.duplex ? 'Both Sides' : 'One Side';
   const colorLabel = data.colorMode === 'bw' ? 'B&W' : 'Color';
   const truncNote = data.truncated ? ` • Showing first ${data.pages.length}` : '';
   document.getElementById('previewMeta').innerHTML =
-    `<b>${escapeHtml(data.filename)}</b><br/>${label} (${dim.wMm}×${dim.hMm}mm) • ${data.orientation} • ${colorLabel} • ${data.pagesPerSheet || 1}-Up • ${data.scaleMode === 'actual' ? 'Actual Size' : data.scaleMode === 'custom' ? (data.scalePercent + '%') : data.scaleMode === 'fill' ? 'Fill' : 'Fit'}<br/>` +
+    `<b>${escapeHtml(data.filename)}</b><br/>${label} (${dim.wMm}×${dim.hMm}mm) • ${data.orientation} • ${colorLabel} • ${modeLabel} • ${data.position || 'center'}<br/>` +
     `<b>${data.selectedPages}</b> of ${data.totalPages} page(s) × ${data.copies} copy(s) = <b>${data.physicalSheets} physical sheet(s)</b> (${duplexLabel})${truncNote}`;
 
   if (document.getElementById('previewModal').classList.contains('open')) {
@@ -711,9 +766,9 @@ function syncPreviewModal() {
   const data = currentPreviewData;
   if (!data || !data.pages.length) return;
   const page = data.pages[currentPageIdx] || data.pages[0];
-  const label = data.paperSize === '4x6' ? '4×6 Photo' : data.paperSize;
+  const label = formatPaperLabel(data.paperSize);
   const dim = computeSheetBoxPx(data, Math.min(window.innerWidth * 0.82, 460), Math.min(window.innerHeight * 0.56, 460));
-  const marginPct = data.margins === 'normal' ? 4 : data.margins === 'narrow' ? 1.5 : data.margins === 'wide' ? 7 : 0;
+  const marginPct = data.margins === 'normal' ? 4 : data.margins === 'printable' ? 2.5 : data.margins === 'narrow' ? 1.5 : data.margins === 'wide' ? 7 : 0;
   const guideHtml = marginPct > 0
     ? `<div class="margin-guide" style="inset:${marginPct}%;"></div>`
     : '';

@@ -32,7 +32,7 @@ export const DOWNLOAD_CONFIG: DownloadConfig = {
   installerFileSize: '30.9 MB',
   releaseDate: '2026-12-29',
   supportedOperatingSystems: ['Windows 10 (64-bit)', 'Windows 11 (64-bit)'],
-  sha256Checksum: 'E0D53B55769F43A9C1F549893FF04E631343BC72E0925268EFF7FADF7D491123',
+  sha256Checksum: '32E982B168F414F1CF47C48E352D019E505E3309C8BF04B57F5136523CD01D98',
   downloadAvailable: true,
   androidApkUrl: '/downloads/CampusInk.apk',
   androidApkSize: '56.9 KB',

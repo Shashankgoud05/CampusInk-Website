@@ -17,10 +17,13 @@ PAPER_MAP = {
     "A4": win32con.DMPAPER_A4,
     "Letter": win32con.DMPAPER_LETTER,
     "Legal": win32con.DMPAPER_LEGAL,
+    "Ledger": getattr(win32con, "DMPAPER_TABLOID", 3),
     "A3": win32con.DMPAPER_A3,
     "A5": getattr(win32con, "DMPAPER_A5", 11),
+    "B4": getattr(win32con, "DMPAPER_B4", 12),
     "B5": getattr(win32con, "DMPAPER_B5", 13),
     "Executive": getattr(win32con, "DMPAPER_EXECUTIVE", 7),
+    "L35x5": getattr(win32con, "DMPAPER_JAPANESE_POSTCARD", 43),
     "4x6": getattr(win32con, "DMPAPER_JAPANESE_POSTCARD", 43),
 }
 
@@ -28,10 +31,13 @@ PAPER_DIMENSIONS_MM = {
     "A4": (210, 297),
     "Letter": (216, 279),
     "Legal": (216, 356),
+    "Ledger": (279, 432),
     "A3": (297, 420),
     "A5": (148, 210),
+    "B4": (250, 353),
     "B5": (176, 250),
     "Executive": (184, 267),
+    "L35x5": (89, 127),
     "4x6": (102, 152),
 }
 
@@ -121,7 +127,7 @@ def parse_page_selection(total_pages: int, range_type: str, custom_range: str) -
         return [i for i in range(total_pages) if (i + 1) % 2 == 1]
     if range_type == "even":
         return [i for i in range(total_pages) if (i + 1) % 2 == 0]
-    if range_type == "custom" and custom_range.strip():
+    if range_type in ("custom", "selected") and custom_range.strip():
         chosen = set()
         for part in custom_range.split(","):
             part = part.strip()
@@ -261,11 +267,34 @@ def _normalize_options(options: dict) -> dict:
         duplex_mode = "long" if duplex_raw else "off"
     else:
         ds = str(duplex_raw).lower()
-        duplex_mode = ds if ds in ("off", "long", "short") else ("long" if ds == "true" else "off")
+        duplex_mode = ds if ds in ("off", "long", "short", "manual") else ("long" if ds == "true" else "off")
+
+    multi_mode = str(options.get("multiPageMode", "single")).lower()
+    if multi_mode not in ("single", "multiple", "poster", "booklet"):
+        multi_mode = "single"
 
     pages_per_sheet = int(options.get("pagesPerSheet", 1) or 1)
-    if pages_per_sheet not in (1, 2, 4, 6, 9):
+    if multi_mode == "single":
         pages_per_sheet = 1
+    elif multi_mode == "multiple" and pages_per_sheet not in (2, 4, 6, 9):
+        pages_per_sheet = 2
+    elif multi_mode not in ("multiple",) and pages_per_sheet not in (1, 2, 4, 6, 9):
+        pages_per_sheet = 1
+
+    valid_positions = (
+        "center",
+        "top-left",
+        "top-middle",
+        "top-right",
+        "middle-left",
+        "middle-right",
+        "bottom-left",
+        "bottom-middle",
+        "bottom-right",
+    )
+    position = str(options.get("position", "center")).lower()
+    if position not in valid_positions:
+        position = "center"
 
     quality = str(options.get("quality", "normal")).lower()
     if quality not in QUALITY_DPI:
@@ -279,11 +308,13 @@ def _normalize_options(options: dict) -> dict:
         "collate": bool(options.get("collate", True)),
         "reverseOrder": bool(options.get("reverseOrder", False)),
         "margins": str(options.get("margins", "normal")).lower(),
+        "position": position,
         "pageRangeType": str(options.get("pageRangeType", "all")).lower(),
         "customRange": str(options.get("customRange", "")),
         "scaleMode": str(options.get("scaleMode", "fit")).lower(),
         "scalePercent": max(25, min(200, int(options.get("scalePercent", 100) or 100))),
         "duplexMode": duplex_mode,
+        "multiPageMode": multi_mode,
         "pagesPerSheet": pages_per_sheet,
         "pageBorder": bool(options.get("pageBorder", False)),
         "quality": quality,
@@ -357,6 +388,24 @@ def _grid_for_nup(nup: int, landscape: bool) -> tuple[int, int]:
     return (1, 1)
 
 
+def _position_offset(position: str, cell_w: int, cell_h: int, draw_w: int, draw_h: int) -> tuple[int, int]:
+    """Compute (dx, dy) alignment offset inside a sheet/cell for the 9-point Position setting."""
+    if position.endswith("left"):
+        dx = 0
+    elif position.endswith("right"):
+        dx = cell_w - draw_w
+    else:
+        dx = (cell_w - draw_w) // 2
+
+    if position.startswith("top"):
+        dy = 0
+    elif position.startswith("bottom"):
+        dy = cell_h - draw_h
+    else:
+        dy = (cell_h - draw_h) // 2
+    return dx, dy
+
+
 def _compose_sheets(
     source_pages: list[tuple[int, Image.Image]],
     sheet_w: int,
@@ -365,13 +414,94 @@ def _compose_sheets(
     is_pdf: bool,
     src_dpi: float,
 ) -> list[tuple[list[int], Image.Image]]:
-    """Compose logical pages into physical paper sheets with margins, scaling, N-Up grid, and borders."""
-    margin_map = {"normal": 0.04, "narrow": 0.015, "wide": 0.07, "none": 0.0}
+    """Compose logical pages into physical paper sheets with margins, position, scaling, Singly/Multiple/Poster/Booklet, and borders."""
+    margin_map = {"normal": 0.04, "printable": 0.025, "narrow": 0.015, "wide": 0.07, "none": 0.0}
     margin_ratio = margin_map.get(opts["margins"], 0.04)
     pad_x = int(sheet_w * margin_ratio)
     pad_y = int(sheet_h * margin_ratio)
     avail_w = max(1, sheet_w - 2 * pad_x)
     avail_h = max(1, sheet_h - 2 * pad_y)
+
+    multi_mode = opts.get("multiPageMode", "single")
+    position = opts.get("position", "center")
+
+    # Poster mode: split each logical page into a 2x2 tiled poster across 4 sheets
+    if multi_mode == "poster":
+        sheets: list[tuple[list[int], Image.Image]] = []
+        for page_num, pil_img in source_pages:
+            iw, ih = pil_img.size
+            hw = max(1, iw // 2)
+            hh = max(1, ih // 2)
+            quads = [
+                (0, 0, hw, hh),
+                (hw, 0, iw, hh),
+                (0, hh, hw, ih),
+                (hw, hh, iw, ih),
+            ]
+            for qi, box in enumerate(quads, 1):
+                tile = pil_img.crop(box)
+                sheet = Image.new("RGB", (sheet_w, sheet_h), (255, 255, 255))
+                tw, th = tile.size
+                ratio = min(avail_w / max(1, tw), avail_h / max(1, th))
+                draw_w = max(1, int(tw * ratio))
+                draw_h = max(1, int(th * ratio))
+                resized = tile.resize((draw_w, draw_h), Image.Resampling.LANCZOS)
+                dx, dy = _position_offset(position, avail_w, avail_h, draw_w, draw_h)
+                sheet.paste(resized, (pad_x + dx, pad_y + dy))
+                if opts["pageBorder"]:
+                    ImageDraw.Draw(sheet).rectangle(
+                        [pad_x, pad_y, pad_x + avail_w - 1, pad_y + avail_h - 1],
+                        outline=(100, 116, 139),
+                        width=max(1, sheet_w // 400),
+                    )
+                sheets.append(([f"{page_num}.{qi}"], sheet))
+        return sheets
+
+    # Booklet mode: pad to multiple of 4 and pair pages saddle-stitch side-by-side
+    if multi_mode == "booklet":
+        padded = list(source_pages)
+        while len(padded) % 4 != 0:
+            blank = Image.new("RGB", padded[0][1].size if padded else (400, 560), (255, 255, 255))
+            padded.append((0, blank))
+        n = len(padded)
+        ordered_pairs: list[list[tuple[int, Image.Image]]] = []
+        left_i, right_i = 0, n - 1
+        front = True
+        while left_i < right_i:
+            if front:
+                ordered_pairs.append([padded[right_i], padded[left_i]])
+            else:
+                ordered_pairs.append([padded[left_i], padded[right_i]])
+            left_i += 1
+            right_i -= 1
+            front = not front
+
+        cols, rows = (2, 1) if sheet_w >= sheet_h else (1, 2)
+        gap = max(0, int(min(sheet_w, sheet_h) * 0.014))
+        cell_w = max(1, (avail_w - gap * (cols - 1)) // cols)
+        cell_h = max(1, (avail_h - gap * (rows - 1)) // rows)
+        sheets = []
+        for pair in ordered_pairs:
+            sheet = Image.new("RGB", (sheet_w, sheet_h), (255, 255, 255))
+            draw = ImageDraw.Draw(sheet)
+            pnums = []
+            for slot, (pnum, pil_img) in enumerate(pair):
+                pnums.append(pnum if pnum else "Blank")
+                col = slot % cols
+                row = slot // cols
+                cx = pad_x + col * (cell_w + gap)
+                cy = pad_y + row * (cell_h + gap)
+                iw, ih = pil_img.size
+                ratio = min(cell_w / max(1, iw), cell_h / max(1, ih))
+                draw_w = max(1, int(iw * ratio))
+                draw_h = max(1, int(ih * ratio))
+                resized = pil_img.resize((draw_w, draw_h), Image.Resampling.LANCZOS)
+                dx, dy = _position_offset(position, cell_w, cell_h, draw_w, draw_h)
+                sheet.paste(resized, (cx + dx, cy + dy))
+                if opts["pageBorder"]:
+                    draw.rectangle([cx, cy, cx + cell_w - 1, cy + cell_h - 1], outline=(100, 116, 139), width=max(1, sheet_w // 400))
+            sheets.append((pnums, sheet))
+        return sheets
 
     nup = opts["pagesPerSheet"]
     cols, rows = _grid_for_nup(nup, sheet_w >= sheet_h)
@@ -379,14 +509,13 @@ def _compose_sheets(
     cell_w = max(1, (avail_w - gap * (cols - 1)) // cols)
     cell_h = max(1, (avail_h - gap * (rows - 1)) // rows)
 
-    w_mm, _h_mm = PAPER_DIMENSIONS_MM.get(opts["paperSize"], (210, 297))
     if sheet_w > sheet_h:
         w_mm = max(PAPER_DIMENSIONS_MM.get(opts["paperSize"], (210, 297)))
     else:
         w_mm = min(PAPER_DIMENSIONS_MM.get(opts["paperSize"], (210, 297)))
     sheet_dpi = sheet_w / max(1.0, (w_mm / 25.4))
 
-    sheets: list[tuple[list[int], Image.Image]] = []
+    sheets = []
     for chunk_start in range(0, len(source_pages), nup):
         chunk = source_pages[chunk_start : chunk_start + nup]
         sheet = Image.new("RGB", (sheet_w, sheet_h), (255, 255, 255))
@@ -410,6 +539,16 @@ def _compose_sheets(
                 top = max(0, (nh - cell_h) // 2)
                 cropped = resized.crop((left, top, left + cell_w, top + cell_h))
                 sheet.paste(cropped, (cx, cy))
+            elif opts["scaleMode"] == "shrink":
+                # Shrink only if oversized; never upscale small content
+                target_w = max(1, int((iw / (src_dpi if is_pdf else 150.0)) * sheet_dpi))
+                target_h = max(1, int((ih / (src_dpi if is_pdf else 150.0)) * sheet_dpi))
+                ratio = min(1.0, cell_w / max(1, target_w), cell_h / max(1, target_h))
+                draw_w = max(1, int(target_w * ratio))
+                draw_h = max(1, int(target_h * ratio))
+                resized = pil_img.resize((draw_w, draw_h), Image.Resampling.LANCZOS)
+                dx, dy = _position_offset(position, cell_w, cell_h, draw_w, draw_h)
+                sheet.paste(resized, (cx + dx, cy + dy))
             elif opts["scaleMode"] == "actual" and nup == 1:
                 target_w = max(1, int((iw / (src_dpi if is_pdf else 150.0)) * sheet_dpi))
                 target_h = max(1, int((ih / (src_dpi if is_pdf else 150.0)) * sheet_dpi))
@@ -417,7 +556,8 @@ def _compose_sheets(
                 draw_w = max(1, int(target_w * ratio))
                 draw_h = max(1, int(target_h * ratio))
                 resized = pil_img.resize((draw_w, draw_h), Image.Resampling.LANCZOS)
-                sheet.paste(resized, (cx + (cell_w - draw_w) // 2, cy + (cell_h - draw_h) // 2))
+                dx, dy = _position_offset(position, cell_w, cell_h, draw_w, draw_h)
+                sheet.paste(resized, (cx + dx, cy + dy))
             elif opts["scaleMode"] == "custom":
                 pct = opts["scalePercent"] / 100.0
                 base_ratio = min(cell_w / max(1, iw), cell_h / max(1, ih))
@@ -428,15 +568,18 @@ def _compose_sheets(
                     left = max(0, (draw_w - cell_w) // 2)
                     top = max(0, (draw_h - cell_h) // 2)
                     cropped = resized.crop((left, top, left + min(cell_w, draw_w), top + min(cell_h, draw_h)))
-                    sheet.paste(cropped, (cx + (cell_w - cropped.width) // 2, cy + (cell_h - cropped.height) // 2))
+                    dx, dy = _position_offset(position, cell_w, cell_h, cropped.width, cropped.height)
+                    sheet.paste(cropped, (cx + dx, cy + dy))
                 else:
-                    sheet.paste(resized, (cx + (cell_w - draw_w) // 2, cy + (cell_h - draw_h) // 2))
+                    dx, dy = _position_offset(position, cell_w, cell_h, draw_w, draw_h)
+                    sheet.paste(resized, (cx + dx, cy + dy))
             else:
                 ratio = min(cell_w / max(1, iw), cell_h / max(1, ih))
                 draw_w = max(1, int(iw * ratio))
                 draw_h = max(1, int(ih * ratio))
                 resized = pil_img.resize((draw_w, draw_h), Image.Resampling.LANCZOS)
-                sheet.paste(resized, (cx + (cell_w - draw_w) // 2, cy + (cell_h - draw_h) // 2))
+                dx, dy = _position_offset(position, cell_w, cell_h, draw_w, draw_h)
+                sheet.paste(resized, (cx + dx, cy + dy))
 
             if opts["pageBorder"]:
                 draw.rectangle([cx, cy, cx + cell_w - 1, cy + cell_h - 1], outline=(100, 116, 139), width=max(1, sheet_w // 400))
@@ -619,6 +762,8 @@ def render_preview_pages(file_path: str, options: dict, max_pages: int = 20) -> 
         "reverseOrder": opts["reverseOrder"],
         "quality": opts["quality"],
         "physicalSheets": physical_sheets,
+        "position": opts["position"],
+        "multiPageMode": opts["multiPageMode"],
         "paperSize": opts["paperSize"],
         "sheetWidthMm": w_mm,
         "sheetHeightMm": h_mm,
