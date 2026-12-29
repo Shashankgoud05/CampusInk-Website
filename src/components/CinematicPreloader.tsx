@@ -116,9 +116,9 @@ export const CinematicPreloader: React.FC = () => {
               className="flex flex-col items-center gap-4"
             >
               <img
-                src="/icons/campusink-icon.svg"
+                src="/icons/campusink-icon.png"
                 alt="CampusInk Logo"
-                className="h-24 w-24 drop-shadow-[0_0_28px_rgba(0,229,255,0.45)]"
+                className="h-24 w-24 rounded-2xl object-contain drop-shadow-[0_0_28px_rgba(37,99,255,0.5)]"
               />
               <div className="flex items-center gap-2 text-xs font-medium tracking-[0.22em] text-[#00E5FF] uppercase">
                 <span className="h-2 w-2 animate-pulse rounded-full bg-[#22E6A1]" />

@@ -32,7 +32,13 @@ _log("Booting CampusInk...")
 import qrcode
 import webview
 
-from printer_engine import list_printers, print_document, render_preview_pages
+from brand_icon import ICON_DATA_URI
+from printer_engine import (
+    list_printers,
+    print_document,
+    render_preview_pages,
+    verify_printer_connected,
+)
 from ui_templates import DESKTOP_HTML, MOBILE_HTML
 _log("Imports complete.")
 
@@ -75,8 +81,10 @@ class StationState:
         self.lock = threading.Lock()
         self.port = port
         self.lan_ip = get_lan_ip()
-        self.printers = list_printers()
-        self.selected_printer = self.printers[0]["name"] if self.printers else ""
+        self.include_virtual = False
+        self.printers: list[dict] = []
+        self.selected_printer = ""
+        self.refresh_printers(force_pnp=True)
         self.token = self._new_token()
         self.old_token = None
         self.secret = secrets.token_hex(16)
@@ -88,6 +96,22 @@ class StationState:
         self.relay_connected = False
         self.relay_status = "Connecting to Cloud Relay..."
         self.relay_needs_register = True
+
+    def refresh_printers(self, force_pnp: bool = False):
+        printers = list_printers(include_virtual=self.include_virtual, force_pnp=force_pnp)
+        connected = [p for p in printers if p.get("isConnected")]
+        with self.lock:
+            prev = self.selected_printer
+            self.printers = printers
+            if not connected:
+                self.selected_printer = ""
+            else:
+                current_ok = any(p["name"] == self.selected_printer for p in connected)
+                if not current_ok:
+                    usb_first = [p for p in connected if p.get("isUsb")]
+                    self.selected_printer = (usb_first[0] if usb_first else connected[0])["name"]
+            if self.selected_printer != prev:
+                self.relay_needs_register = True
 
     def _new_token(self) -> str:
         return secrets.token_urlsafe(6).upper()
@@ -125,8 +149,12 @@ class StationState:
     def to_dict(self) -> dict:
         self.ensure_session_fresh()
         with self.lock:
+            connected = [p for p in self.printers if p.get("isConnected")]
             return {
                 "printers": self.printers,
+                "connectedPrinters": connected,
+                "hasConnectedPrinter": len(connected) > 0,
+                "includeVirtual": self.include_virtual,
                 "selectedPrinter": self.selected_printer,
                 "token": self.token,
                 "mobileUrl": self.mobile_url(),
@@ -147,9 +175,30 @@ def http_json(url: str, method: str = "GET", payload: dict | None = None, timeou
         return json.loads(resp.read().decode("utf-8"))
 
 
-def execute_print_files(state: StationState, files: list[tuple[str, bytes]], options: dict) -> str:
-    if not state.selected_printer:
-        raise RuntimeError("No Windows printer selected on the desktop station.")
+def execute_print_files(
+    state: StationState,
+    files: list[tuple[str, bytes]],
+    options: dict,
+    requested_printer: str = "",
+) -> str:
+    state.refresh_printers(force_pnp=True)
+    target_printer = requested_printer or state.selected_printer
+    is_ok, reason = verify_printer_connected(target_printer, include_virtual=state.include_virtual)
+    if not is_ok:
+        with state.lock:
+            state.jobs.append(
+                {
+                    "filename": files[0][0] if files else "Print Job",
+                    "printer": target_printer or "No Printer",
+                    "pages": 0,
+                    "copies": options.get("copies", 1),
+                    "status": "Error",
+                    "detail": reason,
+                }
+            )
+        raise RuntimeError(reason)
+    with state.lock:
+        state.selected_printer = target_printer
     total_printed = 0
     for filename, content in files:
         safe_name = f"{secrets.token_hex(4)}_{os.path.basename(filename)}"
@@ -158,7 +207,7 @@ def execute_print_files(state: StationState, files: list[tuple[str, bytes]], opt
             f.write(content)
         try:
             res = print_document(
-                state.selected_printer,
+                target_printer,
                 tmp_path,
                 options,
                 job_title=f"CampusInk - {filename}",
@@ -168,7 +217,7 @@ def execute_print_files(state: StationState, files: list[tuple[str, bytes]], opt
                 state.jobs.append(
                     {
                         "filename": filename,
-                        "printer": state.selected_printer,
+                        "printer": target_printer,
                         "pages": res["printedPages"],
                         "copies": res["copies"],
                         "status": "Printed",
@@ -180,7 +229,7 @@ def execute_print_files(state: StationState, files: list[tuple[str, bytes]], opt
                 state.jobs.append(
                     {
                         "filename": filename,
-                        "printer": state.selected_printer,
+                        "printer": target_printer,
                         "pages": 0,
                         "copies": options.get("copies", 1),
                         "status": "Error",
@@ -191,7 +240,7 @@ def execute_print_files(state: StationState, files: list[tuple[str, bytes]], opt
         finally:
             if os.path.exists(tmp_path):
                 os.remove(tmp_path)
-    return f"Sent {len(files)} file(s) ({total_printed} page(s)) to {state.selected_printer}."
+    return f"Sent {len(files)} file(s) ({total_printed} page(s)) to {target_printer}."
 
 
 def relay_worker(state: StationState, stop_event: threading.Event):
@@ -344,11 +393,30 @@ def make_handler(state: StationState):
             path = parsed.path
 
             if path == "/" or path == "/desktop":
-                self._send_html(200, DESKTOP_HTML)
+                self._send_html(200, DESKTOP_HTML.replace("__LOGO_DATA_URI__", ICON_DATA_URI))
                 return
 
             if path == "/api/desktop/state":
                 self._send_json(200, state.to_dict())
+                return
+
+            if path == "/api/mobile/status":
+                state.ensure_session_fresh()
+                qs = urllib.parse.parse_qs(parsed.query)
+                req_token = (qs.get("token") or [""])[0]
+                if req_token != state.token:
+                    self._send_json(403, {"error": "Session expired"})
+                    return
+                with state.lock:
+                    connected = [p for p in state.printers if p.get("isConnected")]
+                    self._send_json(
+                        200,
+                        {
+                            "hasConnectedPrinter": len(connected) > 0,
+                            "selectedPrinter": state.selected_printer,
+                            "connectedPrinters": connected,
+                        },
+                    )
                 return
 
             if path == "/api/qr.png":
@@ -376,8 +444,10 @@ def make_handler(state: StationState):
                     return
                 with state.lock:
                     state.connected_clients.add(self.client_address[0])
-                html = MOBILE_HTML.replace("__TOKEN__", state.token).replace(
-                    "__PRINTER_NAME__", state.selected_printer or "No Printer Selected"
+                html = (
+                    MOBILE_HTML.replace("__TOKEN__", state.token)
+                    .replace("__PRINTER_NAME__", state.selected_printer or "No Printer Connected")
+                    .replace("__LOGO_DATA_URI__", ICON_DATA_URI)
                 )
                 self._send_html(200, html)
                 return
@@ -392,19 +462,26 @@ def make_handler(state: StationState):
 
             if path == "/api/desktop/select-printer":
                 data = json.loads(body.decode("utf-8") or "{}")
+                chosen = str(data.get("printer", "")).strip()
                 with state.lock:
-                    state.selected_printer = data.get("printer", state.selected_printer)
+                    if not chosen:
+                        state.selected_printer = ""
+                    elif any(p["name"] == chosen and p.get("isConnected") for p in state.printers):
+                        state.selected_printer = chosen
                     state.relay_needs_register = True
                 self._send_json(200, {"ok": True})
                 return
 
-            if path == "/api/desktop/refresh-printers":
-                printers = list_printers()
+            if path == "/api/desktop/toggle-virtual":
+                data = json.loads(body.decode("utf-8") or "{}")
                 with state.lock:
-                    state.printers = printers
-                    if printers and not any(p["name"] == state.selected_printer for p in printers):
-                        state.selected_printer = printers[0]["name"]
-                        state.relay_needs_register = True
+                    state.include_virtual = bool(data.get("includeVirtual", False))
+                state.refresh_printers(force_pnp=True)
+                self._send_json(200, {"ok": True, "includeVirtual": state.include_virtual})
+                return
+
+            if path == "/api/desktop/refresh-printers":
+                state.refresh_printers(force_pnp=True)
                 self._send_json(200, {"ok": True})
                 return
 
@@ -467,7 +544,8 @@ def make_handler(state: StationState):
                         return
 
                     options = json.loads(fields.get("options", "{}"))
-                    msg = execute_print_files(state, files, options)
+                    requested_printer = fields.get("printer", "").strip()
+                    msg = execute_print_files(state, files, options, requested_printer=requested_printer)
                     self._send_json(200, {"ok": True, "message": msg})
                 except Exception as exc:
                     self._send_json(500, {"error": str(exc)})
@@ -499,6 +577,16 @@ def find_free_port(preferred: int = 8765) -> int:
     return 0
 
 
+def _usb_monitor_loop(state: StationState, stop_event: threading.Event):
+    """Automatically detect USB printer plug-in / unplug events every 2 seconds."""
+    while not stop_event.is_set():
+        try:
+            state.refresh_printers(force_pnp=True)
+        except Exception as exc:
+            _log(f"USB monitor error: {exc}")
+        stop_event.wait(2.0)
+
+
 def main():
     _log("Starting main()...")
     stop_event = threading.Event()
@@ -513,6 +601,8 @@ def main():
 
         relay_thread = threading.Thread(target=relay_worker, args=(state, stop_event), daemon=True)
         relay_thread.start()
+        mon_thread = threading.Thread(target=_usb_monitor_loop, args=(state, stop_event), daemon=True)
+        mon_thread.start()
         _log(f"HTTP server listening on 0.0.0.0:{port}, Relay: {state.relay_url}")
 
         try:

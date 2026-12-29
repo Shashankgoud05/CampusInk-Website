@@ -8,7 +8,7 @@ export const Footer: React.FC = () => {
         <div className="grid gap-10 md:grid-cols-2 lg:grid-cols-4">
           <div>
             <Link to="/" className="flex items-center gap-2.5">
-              <img src="/icons/campusink-icon.svg" alt="CampusInk" className="h-9 w-9" />
+              <img src="/icons/campusink-icon.png" alt="CampusInk" className="h-9 w-9 rounded-lg object-contain" />
               <span className="font-display text-xl font-bold text-[#F5F7FA]">
                 Campus<span className="text-[#00E5FF]">Ink</span>
               </span>

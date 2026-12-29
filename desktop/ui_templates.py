@@ -20,9 +20,11 @@ DESKTOP_HTML = """<!DOCTYPE html>
   body { margin: 0; background: var(--bg); color: var(--text); padding: 20px; }
   .topbar { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border); padding-bottom: 14px; margin-bottom: 20px; }
   .brand { display: flex; align-items: center; gap: 10px; font-size: 20px; font-weight: 700; }
+  .brand img { width: 34px; height: 34px; border-radius: 8px; display: block; }
   .brand span { color: var(--cyan); }
   .badge { background: rgba(34,230,161,0.14); color: var(--green); border: 1px solid rgba(34,230,161,0.35); padding: 5px 12px; border-radius: 999px; font-size: 12px; font-weight: 600; }
   .badge.warn { background: rgba(251,191,36,0.14); color: var(--amber); border-color: rgba(251,191,36,0.35); }
+  .badge.err { background: rgba(248,113,113,0.14); color: #FCA5A5; border-color: rgba(248,113,113,0.45); }
   .grid { display: grid; grid-template-columns: 1.05fr 0.95fr; gap: 18px; }
   .card { background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 18px; }
   h2 { margin: 0 0 12px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--cyan); }
@@ -51,14 +53,18 @@ DESKTOP_HTML = """<!DOCTYPE html>
 </head>
 <body>
   <div class="topbar">
-    <div class="brand">Campus<span>Ink</span> Desktop Station</div>
-    <div class="badge" id="stationBadge">Connecting...</div>
+    <div class="brand"><img src="__LOGO_DATA_URI__" alt="CampusInk" /><div>Campus<span>Ink</span> Desktop Station</div></div>
+    <div class="badge err" id="stationBadge">Checking Printer...</div>
   </div>
 
   <div class="grid">
     <div class="card">
       <h2>Connected Printer &amp; Diagnostics</h2>
       <select id="printerSelect" onchange="selectPrinter()"></select>
+      <label style="display:flex; align-items:center; gap:8px; font-size:12px; color:var(--muted); margin:-2px 0 12px; cursor:pointer;">
+        <input type="checkbox" id="includeVirtual" onchange="toggleVirtual()" style="width:auto; margin:0;" />
+        <span>Include virtual printers (PDF / OneNote)</span>
+      </label>
       <div class="diag">
         <div class="diag-item"><div class="diag-label">Status</div><div class="diag-val" id="dStatus">—</div></div>
         <div class="diag-item"><div class="diag-label">Connection</div><div class="diag-val" id="dConn">—</div></div>
@@ -106,18 +112,33 @@ async function loadState() {
 function renderState() {
   if (!state) return;
   const sel = document.getElementById('printerSelect');
-  sel.innerHTML = state.printers.map(p => `<option value="${p.name}" ${p.name === state.selectedPrinter ? 'selected' : ''}>${p.name} (${p.connection})</option>`).join('');
-  const active = state.printers.find(p => p.name === state.selectedPrinter) || state.printers[0];
-  if (active) {
+  const badge = document.getElementById('stationBadge');
+  document.getElementById('includeVirtual').checked = Boolean(state.includeVirtual);
+
+  const connected = state.connectedPrinters || [];
+  if (!connected.length) {
+    sel.innerHTML = '<option value="">No Printer Connected (Plug in USB Cable)</option>';
+    sel.disabled = true;
+    badge.textContent = 'No Printer Connected';
+    badge.className = 'badge err';
+    document.getElementById('dStatus').textContent = 'No Printer Connected';
+    document.getElementById('dStatus').style.color = '#FCA5A5';
+    document.getElementById('dConn').textContent = 'Plug in USB Cable';
+    document.getElementById('dColor').textContent = '—';
+    document.getElementById('dDuplex').textContent = '—';
+  } else {
+    sel.disabled = false;
+    sel.innerHTML = connected.map(p => `<option value="${p.name}" ${p.name === state.selectedPrinter ? 'selected' : ''}>${p.name} (${p.connection})</option>`).join('');
+    const active = connected.find(p => p.name === state.selectedPrinter) || connected[0];
+    badge.textContent = state.relayConnected ? 'Ready • ' + active.name : 'Connected: ' + active.name;
+    badge.className = 'badge';
     document.getElementById('dStatus').textContent = active.status;
+    document.getElementById('dStatus').style.color = '#22E6A1';
     document.getElementById('dConn').textContent = active.connection;
     document.getElementById('dColor').textContent = active.supportsColor ? 'Available' : 'Mono Only';
     document.getElementById('dDuplex').textContent = active.supportsDuplex ? 'Supported' : 'Manual';
   }
   document.getElementById('dMode').textContent = state.relayConnected ? 'Global HTTPS' : 'Local Wi-Fi';
-  const badge = document.getElementById('stationBadge');
-  badge.textContent = state.relayConnected ? 'Global Internet Ready' : 'Local Wi-Fi Fallback';
-  badge.className = state.relayConnected ? 'badge' : 'badge warn';
   document.getElementById('relayText').textContent = state.relayStatus;
   if (!relayInputInit) {
     document.getElementById('relayUrlInput').value = state.relayUrl || '';
@@ -145,6 +166,11 @@ function renderState() {
 async function selectPrinter() {
   const name = document.getElementById('printerSelect').value;
   await fetch('/api/desktop/select-printer', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ printer: name }) });
+  loadState();
+}
+async function toggleVirtual() {
+  const checked = document.getElementById('includeVirtual').checked;
+  await fetch('/api/desktop/toggle-virtual', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ includeVirtual: checked }) });
   loadState();
 }
 async function refreshPrinters() {
@@ -184,9 +210,11 @@ MOBILE_HTML = """<!DOCTYPE html>
   * { box-sizing:border-box; font-family: system-ui, -apple-system, sans-serif; }
   body { margin:0; background:var(--bg); color:var(--text); padding:16px; max-width:540px; margin-inline:auto; }
   .header { display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; }
-  .brand { font-size:20px; font-weight:800; }
+  .brand { font-size:20px; font-weight:800; display:flex; align-items:center; gap:9px; }
+  .brand img { width:32px; height:32px; border-radius:8px; display:block; }
   .brand span { color:var(--cyan); }
   .pill { background:rgba(34,230,161,0.16); color:var(--green); padding:4px 10px; border-radius:999px; font-size:11px; font-weight:600; }
+  .pill.err { background:rgba(248,113,113,0.16); color:#FCA5A5; border:1px solid rgba(248,113,113,0.4); }
   .card { background:var(--card); border:1px solid rgba(191,200,214,0.16); border-radius:16px; padding:16px; margin-bottom:14px; }
   label { display:block; font-size:12px; color:var(--muted); margin-bottom:5px; }
   select, input[type="number"], input[type="text"] { width:100%; background:#05070D; color:var(--text); border:1px solid rgba(191,200,214,0.2); border-radius:10px; padding:10px; font-size:14px; margin-bottom:10px; }
@@ -224,13 +252,15 @@ MOBILE_HTML = """<!DOCTYPE html>
 </head>
 <body>
   <div class="header">
-    <div class="brand">Campus<span>Ink</span></div>
-    <div class="pill">Connected</div>
+    <div class="brand"><img src="__LOGO_DATA_URI__" alt="CampusInk" /><div>Campus<span>Ink</span></div></div>
+    <div class="pill" id="connPill">Checking...</div>
   </div>
 
   <div class="card">
-    <div style="font-size:11px; color:var(--muted);">ACTIVE PRINTER</div>
-    <div style="font-size:15px; font-weight:700; margin-top:2px;" id="printerTitle">__PRINTER_NAME__</div>
+    <div style="font-size:11px; color:var(--muted);">ACTIVE PRINTER (AUTO-DETECTED USB)</div>
+    <div style="font-size:15px; font-weight:700; margin-top:4px;" id="printerTitle">__PRINTER_NAME__</div>
+    <select id="mobilePrinterSelect" style="margin-top:8px; margin-bottom:0; display:none;" onchange="onMobilePrinterPick()"></select>
+    <div id="noPrinterWarn" style="display:none; margin-top:8px; font-size:12px; color:#FCA5A5;">No printer USB cable detected. Please connect your printer to the laptop and it will appear here automatically.</div>
   </div>
 
   <div class="card">
@@ -340,6 +370,56 @@ let currentPreviewData = null;
 let currentPageIdx = 0;
 let previewTimer = null;
 let previewReqSeq = 0;
+let mobileHasPrinter = false;
+let mobileSelectedPrinter = "";
+
+async function pollPrinterStatus() {
+  try {
+    const res = await fetch('/api/mobile/status?token=' + encodeURIComponent(TOKEN));
+    if (!res.ok) return;
+    const st = await res.json();
+    const list = st.connectedPrinters || [];
+    mobileHasPrinter = Boolean(st.hasConnectedPrinter && list.length);
+    const pill = document.getElementById('connPill');
+    const title = document.getElementById('printerTitle');
+    const warn = document.getElementById('noPrinterWarn');
+    const sel = document.getElementById('mobilePrinterSelect');
+    const printBtn = document.getElementById('printBtn');
+
+    if (!mobileHasPrinter) {
+      mobileSelectedPrinter = '';
+      pill.textContent = 'No Printer';
+      pill.className = 'pill err';
+      title.textContent = 'No Printer Connected';
+      title.style.color = '#FCA5A5';
+      warn.style.display = 'block';
+      sel.style.display = 'none';
+      printBtn.textContent = 'NO PRINTER CONNECTED';
+    } else {
+      pill.textContent = 'Printer Ready';
+      pill.className = 'pill';
+      if (!mobileSelectedPrinter || !list.some(p => p.name === mobileSelectedPrinter)) {
+        mobileSelectedPrinter = st.selectedPrinter || list[0].name;
+      }
+      title.textContent = mobileSelectedPrinter;
+      title.style.color = '#22E6A1';
+      warn.style.display = 'none';
+      if (list.length > 1) {
+        sel.style.display = 'block';
+        sel.innerHTML = list.map(p => `<option value="${p.name}" ${p.name === mobileSelectedPrinter ? 'selected' : ''}>${p.name} (${p.connection})</option>`).join('');
+      } else {
+        sel.style.display = 'none';
+      }
+      if (!printBtn.disabled) printBtn.textContent = 'PRINT DOCUMENT';
+    }
+  } catch {}
+}
+function onMobilePrinterPick() {
+  mobileSelectedPrinter = document.getElementById('mobilePrinterSelect').value;
+  document.getElementById('printerTitle').textContent = mobileSelectedPrinter;
+}
+pollPrinterStatus();
+setInterval(pollPrinterStatus, 2500);
 
 function getOptions() {
   return {
@@ -503,6 +583,11 @@ function closePreviewModal() {
 async function submitPrint() {
   const files = document.getElementById('fileInput').files;
   const statusBox = document.getElementById('statusBox');
+  if (!mobileHasPrinter || !mobileSelectedPrinter) {
+    statusBox.className = 'status err';
+    statusBox.textContent = 'No Printer Connected. Please connect your printer USB cable to the laptop first.';
+    return;
+  }
   if (!files.length) {
     statusBox.className = 'status err';
     statusBox.textContent = 'Please select at least one PDF, JPG, or PNG file.';
@@ -510,11 +595,12 @@ async function submitPrint() {
   }
   const btn = document.getElementById('printBtn');
   btn.disabled = true;
-  btn.textContent = 'SENDING TO PRINTER...';
+  btn.textContent = 'CHECKING PRINTER & SENDING...';
   statusBox.className = 'status';
   try {
     const fd = new FormData();
     fd.append('token', TOKEN);
+    fd.append('printer', mobileSelectedPrinter);
     fd.append('options', JSON.stringify(getOptions()));
     for (const f of files) fd.append('files', f);
 

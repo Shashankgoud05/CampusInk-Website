@@ -1,6 +1,8 @@
 import base64
 import io
 import os
+import subprocess
+import time
 import win32print
 import win32ui
 import win32gui
@@ -15,7 +17,6 @@ PAPER_MAP = {
     "A3": win32con.DMPAPER_A3,
 }
 
-# Standard paper aspect ratios (width / height in portrait)
 PAPER_DIMENSIONS_MM = {
     "A4": (210, 297),
     "Letter": (216, 279),
@@ -23,9 +24,69 @@ PAPER_DIMENSIONS_MM = {
     "A3": (297, 420),
 }
 
-# Constants from wingdi.h in case win32con misses any
-DC_DUPLEX = 7
-DC_COLORDEVICE = 32
+VIRTUAL_KEYWORDS = (
+    "microsoft print to pdf",
+    "onenote",
+    "microsoft xps",
+    "send to onenote",
+    "pdfcreator",
+    "adobe pdf",
+    "foxit",
+    "fax",
+)
+
+VIRTUAL_PORTS = ("PORTPROMPT:", "FILE:", "NUL:", "SHRFAX:")
+
+PRINTER_STATUS_OFFLINE = getattr(win32print, "PRINTER_STATUS_OFFLINE", 0x00000080)
+PRINTER_STATUS_ERROR = getattr(win32print, "PRINTER_STATUS_ERROR", 0x00000002)
+PRINTER_STATUS_NOT_AVAILABLE = getattr(win32print, "PRINTER_STATUS_NOT_AVAILABLE", 0x00001000)
+CREATE_NO_WINDOW = 0x08000000
+
+_pnp_cache = {"ts": 0.0, "names": set(), "ok": False}
+
+
+def get_present_pnp_printers(force: bool = False) -> tuple[set[str], bool]:
+    """Query Windows PnP for currently plugged-in physical printers / print queues (cached 1.8s)."""
+    now = time.time()
+    if not force and (now - _pnp_cache["ts"]) < 1.8:
+        return _pnp_cache["names"], _pnp_cache["ok"]
+
+    try:
+        proc = subprocess.run(
+            [
+                "powershell",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "Get-PnpDevice -PresentOnly | Where-Object { $_.Class -in 'Printer','PrintQueue','USBPrint' -and $_.Status -eq 'OK' } | Select-Object -ExpandProperty FriendlyName",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=4,
+            creationflags=CREATE_NO_WINDOW,
+        )
+        if proc.returncode == 0:
+            names = {line.strip().lower() for line in proc.stdout.splitlines() if line.strip()}
+            _pnp_cache["ts"] = now
+            _pnp_cache["names"] = names
+            _pnp_cache["ok"] = True
+            return names, True
+    except Exception:
+        pass
+
+    _pnp_cache["ts"] = now
+    _pnp_cache["ok"] = False
+    return set(), False
+
+
+def is_virtual_printer(name: str, port: str) -> bool:
+    n_low = (name or "").strip().lower()
+    p_up = (port or "").strip().upper()
+    if any(k in n_low for k in VIRTUAL_KEYWORDS):
+        return True
+    if any(p_up.startswith(vp) for vp in VIRTUAL_PORTS):
+        return True
+    return False
 
 
 def parse_page_selection(total_pages: int, range_type: str, custom_range: str) -> list[int]:
@@ -70,9 +131,11 @@ def get_default_printer_name() -> str:
         return ""
 
 
-def list_printers() -> list[dict]:
-    """Discover all local, USB, Wi-Fi, and network printers installed on Windows."""
+def list_printers(include_virtual: bool = False, force_pnp: bool = False) -> list[dict]:
+    """Discover printers and accurately report real physical/USB connection status."""
     default_name = get_default_printer_name()
+    pnp_names, pnp_ok = get_present_pnp_printers(force=force_pnp)
+
     flags = win32print.PRINTER_ENUM_LOCAL | win32print.PRINTER_ENUM_CONNECTIONS
     printers_raw = win32print.EnumPrinters(flags, None, 2)
     result = []
@@ -81,11 +144,40 @@ def list_printers() -> list[dict]:
         name = info.get("pPrinterName", "Unknown Printer")
         port = info.get("pPortName", "")
         driver = info.get("pDriverName", "")
-        status_code = info.get("Status", 0)
-        jobs = info.get("cJobs", 0)
+        attr = int(info.get("Attributes", 0))
+        status_code = int(info.get("Status", 0))
+        jobs = int(info.get("cJobs", 0))
         devmode = info.get("pDevMode")
 
-        # Read capabilities from cached DEVMODE to avoid slow/hanging printer driver DLL calls
+        virtual = is_virtual_printer(name, port)
+        work_offline = bool(attr & win32print.PRINTER_ATTRIBUTE_WORK_OFFLINE)
+        status_offline = bool(
+            status_code & (PRINTER_STATUS_OFFLINE | PRINTER_STATUS_ERROR | PRINTER_STATUS_NOT_AVAILABLE)
+        )
+
+        port_upper = port.upper()
+        is_usb = "USB" in port_upper
+        if virtual:
+            connection = "Virtual / Software"
+            is_connected = True
+            status_label = "Virtual Ready"
+        elif is_usb:
+            connection = "USB"
+            pnp_present = (name.strip().lower() in pnp_names) if pnp_ok else True
+            is_connected = (not work_offline) and (not status_offline) and pnp_present
+            status_label = "Connected" if is_connected else "USB Disconnected"
+        elif "WSD" in port_upper or "IP_" in port_upper or port.count(".") == 3:
+            connection = "Wi-Fi / Network"
+            is_connected = (not work_offline) and (not status_offline)
+            status_label = "Connected" if is_connected else "Offline"
+        else:
+            connection = port or "Windows Spooler"
+            is_connected = (not work_offline) and (not status_offline)
+            status_label = "Connected" if is_connected else "Offline"
+
+        if virtual and not include_virtual:
+            continue
+
         supports_color = True
         supports_duplex = False
         if devmode is not None:
@@ -98,19 +190,6 @@ def list_printers() -> list[dict]:
             except Exception:
                 supports_duplex = False
 
-        # Infer connection type cleanly from Windows port
-        port_upper = port.upper()
-        if "USB" in port_upper:
-            connection = "USB"
-        elif "WSD" in port_upper or "IP_" in port_upper or port.count(".") == 3:
-            connection = "Wi-Fi / Network"
-        elif "PORTPROMPT" in port_upper or "FILE" in port_upper:
-            connection = "Virtual / PDF"
-        else:
-            connection = port or "Windows Spooler"
-
-        status_label = "Ready" if status_code == 0 else f"Status 0x{status_code:X}"
-
         result.append(
             {
                 "name": name,
@@ -118,6 +197,9 @@ def list_printers() -> list[dict]:
                 "driver": driver,
                 "connection": connection,
                 "isDefault": name == default_name,
+                "isVirtual": virtual,
+                "isUsb": is_usb,
+                "isConnected": is_connected,
                 "supportsColor": supports_color,
                 "supportsDuplex": supports_duplex,
                 "jobs": jobs,
@@ -126,9 +208,28 @@ def list_printers() -> list[dict]:
             }
         )
 
-    # Sort default printer first
-    result.sort(key=lambda p: (not p["isDefault"], p["name"].lower()))
+    # Sort: connected physical first, then default, then alphabetical
+    result.sort(key=lambda p: (not p["isConnected"], p["isVirtual"], not p["isDefault"], p["name"].lower()))
     return result
+
+
+def verify_printer_connected(printer_name: str, include_virtual: bool = False) -> tuple[bool, str]:
+    """Perform a live pre-print verification before sending any job to the spooler."""
+    if not printer_name:
+        return False, "No Printer Connected. Please connect your printer USB cable to the laptop."
+
+    printers = list_printers(include_virtual=include_virtual, force_pnp=True)
+    match = next((p for p in printers if p["name"] == printer_name), None)
+    if match is None:
+        return False, "No Printer Connected. Selected printer is unavailable or unplugged."
+    if not match["isConnected"]:
+        if match["isUsb"]:
+            return (
+                False,
+                f"No Printer Connected. {printer_name} USB cable is unplugged or printer is powered off.",
+            )
+        return False, f"Printer offline: {printer_name} is not currently reachable."
+    return True, "Connected"
 
 
 def render_pages_from_file(file_path: str, range_type: str, custom_range: str, color_mode: str) -> list[Image.Image]:
@@ -142,7 +243,6 @@ def render_pages_from_file(file_path: str, range_type: str, custom_range: str, c
         indices = parse_page_selection(total, range_type, custom_range)
         for idx in indices:
             page = doc[idx]
-            # 300 DPI scale factor (72 * 4.16 ~= 300 DPI; cap cleanly at scale=3 for speed + sharpness)
             bitmap = page.render(scale=3.0)
             pil_img = bitmap.to_pil().convert("RGB")
             if color_mode == "bw":
@@ -223,7 +323,6 @@ def print_document(printer_name: str, file_path: str, options: dict, job_title: 
                     if scale_mode == "actual":
                         dpi_x = dc.GetDeviceCaps(win32con.LOGPIXELSX) or 300
                         dpi_y = dc.GetDeviceCaps(win32con.LOGPIXELSY) or 300
-                        # Assume 216 DPI source render for PDFs (72*3) or 150 DPI images
                         target_w = int((iw / 216.0) * dpi_x)
                         target_h = int((ih / 216.0) * dpi_y)
                         ratio = min(1.0, avail_w / max(1, target_w), avail_h / max(1, target_h))
@@ -256,7 +355,7 @@ def print_document(printer_name: str, file_path: str, options: dict, job_title: 
 
 
 def render_preview_pages(file_path: str, options: dict, max_pages: int = 20) -> dict:
-    """Render WYSIWYG virtual sheet previews matching print settings (paper size, orientation, margins, scaling, color/B&W, page range)."""
+    """Render WYSIWYG virtual sheet previews matching print settings."""
     paper_size = options.get("paperSize", "A4")
     orientation = options.get("orientation", "portrait")
     color_mode = options.get("colorMode", "color")

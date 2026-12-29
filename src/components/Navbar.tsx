@@ -67,9 +67,9 @@ export const Navbar: React.FC = () => {
             className="group flex items-center gap-2.5 focus:outline-none"
           >
             <img
-              src="/icons/campusink-icon.svg"
+              src="/icons/campusink-icon.png"
               alt="CampusInk"
-              className="h-9 w-9 transition-transform duration-300 group-hover:scale-105"
+              className="h-9 w-9 rounded-lg object-contain transition-transform duration-300 group-hover:scale-105"
             />
             <span className="font-display text-lg font-bold tracking-tight text-[#F5F7FA]">
               Campus<span className="text-[#00E5FF]">Ink</span>
