@@ -221,7 +221,14 @@ MOBILE_HTML = """<!DOCTYPE html>
   .upload-box { border:2px dashed rgba(0,229,255,0.45); border-radius:14px; padding:22px 14px; text-align:center; background:rgba(0,229,255,0.05); cursor:pointer; }
   .upload-box input { display:none; }
   .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
-  .file-item { background:rgba(255,255,255,0.04); padding:8px 10px; border-radius:8px; font-size:12px; margin-top:6px; display:flex; justify-content:space-between; }
+  .file-item { background:rgba(255,255,255,0.04); padding:8px 10px; border-radius:10px; font-size:12px; margin-top:6px; display:flex; justify-content:space-between; align-items:center; gap:8px; }
+  .file-meta { display:flex; align-items:center; gap:8px; flex:1; min-width:0; }
+  .file-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .file-size { color:var(--muted); font-size:11px; white-space:nowrap; }
+  .file-remove { background:rgba(248,113,113,0.16); color:#FCA5A5; border:1px solid rgba(248,113,113,0.38); border-radius:8px; padding:4px 9px; font-size:11px; font-weight:700; cursor:pointer; white-space:nowrap; }
+  .file-remove:hover { background:rgba(248,113,113,0.28); }
+  .clear-all-row { display:flex; justify-content:flex-end; margin-top:8px; }
+  .clear-all-btn { background:transparent; color:#FCA5A5; border:1px solid rgba(248,113,113,0.35); border-radius:8px; padding:4px 10px; font-size:11px; font-weight:600; cursor:pointer; }
   .print-btn { width:100%; background:var(--blue); color:var(--text); border:none; border-radius:14px; padding:15px; font-size:16px; font-weight:700; cursor:pointer; }
   .print-btn:disabled { opacity:0.5; }
   .preview-btn { width:100%; background:rgba(0,229,255,0.12); color:var(--cyan); border:1px solid rgba(0,229,255,0.45); border-radius:14px; padding:13px; font-size:14px; font-weight:700; cursor:pointer; margin-bottom:10px; }
@@ -440,6 +447,7 @@ MOBILE_HTML = """<!DOCTYPE html>
 
 <script>
 const TOKEN = "__TOKEN__";
+let selectedFiles = [];
 let selectedFileIdx = 0;
 let currentPreviewData = null;
 let currentPageIdx = 0;
@@ -526,30 +534,74 @@ function toggleCustomRange() {
   const v = document.getElementById('pageRangeType').value;
   document.getElementById('customRangeWrap').style.display = v === 'custom' ? 'block' : 'none';
 }
+function escapeHtml(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
 function onFilesChanged() {
-  const files = document.getElementById('fileInput').files;
-  const list = document.getElementById('fileList');
-  list.innerHTML = Array.from(files).map(f => `<div class="file-item"><span>${f.name}</span><span>${Math.max(1, Math.round(f.size/1024))} KB</span></div>`).join('');
+  const input = document.getElementById('fileInput');
+  const incoming = Array.from(input.files || []);
+  for (const f of incoming) {
+    const exists = selectedFiles.some(x => x.name === f.name && x.size === f.size && x.lastModified === f.lastModified);
+    if (!exists) selectedFiles.push(f);
+  }
+  input.value = '';
+  syncSelectedFilesUI(incoming.length > 0 && selectedFiles.length === incoming.length);
+}
+function removeSelectedFile(idx) {
+  if (idx < 0 || idx >= selectedFiles.length) return;
+  selectedFiles.splice(idx, 1);
+  if (selectedFileIdx >= selectedFiles.length) {
+    selectedFileIdx = Math.max(0, selectedFiles.length - 1);
+  }
+  currentPageIdx = 0;
+  syncSelectedFilesUI(true);
+}
+function clearAllFiles() {
+  selectedFiles = [];
   selectedFileIdx = 0;
   currentPageIdx = 0;
-  renderPreviewTabs();
-  if (files.length) {
-    document.getElementById('previewCard').style.display = 'block';
-    loadPreview();
-  } else {
+  currentPreviewData = null;
+  document.getElementById('fileInput').value = '';
+  syncSelectedFilesUI(false);
+}
+function syncSelectedFilesUI(reloadPreview) {
+  const list = document.getElementById('fileList');
+  if (!selectedFiles.length) {
+    list.innerHTML = '';
     document.getElementById('previewCard').style.display = 'none';
+    document.getElementById('previewTabs').innerHTML = '';
     currentPreviewData = null;
+    closePreviewModal();
+    return;
+  }
+  const rows = selectedFiles.map((f, i) => `
+    <div class="file-item">
+      <div class="file-meta">
+        <span class="file-name" title="${escapeHtml(f.name)}">${escapeHtml(f.name)}</span>
+        <span class="file-size">${Math.max(1, Math.round(f.size/1024))} KB</span>
+      </div>
+      <button type="button" class="file-remove" onclick="removeSelectedFile(${i})" aria-label="Remove ${escapeHtml(f.name)}">&#10005; Remove</button>
+    </div>
+  `).join('');
+  const clearAll = selectedFiles.length > 1
+    ? `<div class="clear-all-row"><button type="button" class="clear-all-btn" onclick="clearAllFiles()">Clear All (${selectedFiles.length})</button></div>`
+    : '';
+  list.innerHTML = rows + clearAll;
+
+  renderPreviewTabs();
+  document.getElementById('previewCard').style.display = 'block';
+  if (reloadPreview || !currentPreviewData) {
+    loadPreview();
   }
 }
 function renderPreviewTabs() {
-  const files = document.getElementById('fileInput').files;
   const tabs = document.getElementById('previewTabs');
-  if (files.length <= 1) {
+  if (selectedFiles.length <= 1) {
     tabs.innerHTML = '';
     return;
   }
-  tabs.innerHTML = Array.from(files).map((f, i) =>
-    `<button type="button" class="preview-tab ${i === selectedFileIdx ? 'active' : ''}" onclick="selectPreviewFile(${i})">${f.name}</button>`
+  tabs.innerHTML = selectedFiles.map((f, i) =>
+    `<button type="button" class="preview-tab ${i === selectedFileIdx ? 'active' : ''}" onclick="selectPreviewFile(${i})">${escapeHtml(f.name)}</button>`
   ).join('');
 }
 function selectPreviewFile(idx) {
@@ -559,15 +611,13 @@ function selectPreviewFile(idx) {
   loadPreview();
 }
 function schedulePreview() {
-  const files = document.getElementById('fileInput').files;
-  if (!files.length) return;
+  if (!selectedFiles.length) return;
   clearTimeout(previewTimer);
   previewTimer = setTimeout(() => loadPreview(), 220);
 }
 async function loadPreview() {
-  const files = document.getElementById('fileInput').files;
-  if (!files.length) return null;
-  const file = files[selectedFileIdx] || files[0];
+  if (!selectedFiles.length) return null;
+  const file = selectedFiles[selectedFileIdx] || selectedFiles[0];
   const stage = document.getElementById('sheetStage');
   const reqId = ++previewReqSeq;
   stage.innerHTML = '<div style="font-size:12px; color:var(--cyan);">Rendering print preview...</div>';
@@ -651,11 +701,10 @@ function openPreviewModal() {
   syncPreviewModal();
 }
 async function openPreviewWithLoad() {
-  const files = document.getElementById('fileInput').files;
   const statusBox = document.getElementById('statusBox');
-  if (!files.length) {
+  if (!selectedFiles.length) {
     statusBox.className = 'status err';
-    statusBox.textContent = 'Please select at least one PDF, JPG, or PNG file to preview.';
+    statusBox.textContent = 'Please select at least one file to preview.';
     return;
   }
   statusBox.className = 'status';
@@ -669,16 +718,15 @@ function closePreviewModal() {
   document.getElementById('previewModal').classList.remove('open');
 }
 async function submitPrint() {
-  const files = document.getElementById('fileInput').files;
   const statusBox = document.getElementById('statusBox');
   if (!mobileHasPrinter || !mobileSelectedPrinter) {
     statusBox.className = 'status err';
     statusBox.textContent = 'No Printer Connected. Please connect your printer USB cable to the laptop first.';
     return;
   }
-  if (!files.length) {
+  if (!selectedFiles.length) {
     statusBox.className = 'status err';
-    statusBox.textContent = 'Please select at least one PDF, JPG, or PNG file.';
+    statusBox.textContent = 'Please select at least one file to print.';
     return;
   }
   const btn = document.getElementById('printBtn');
@@ -690,17 +738,14 @@ async function submitPrint() {
     fd.append('token', TOKEN);
     fd.append('printer', mobileSelectedPrinter);
     fd.append('options', JSON.stringify(getOptions()));
-    for (const f of files) fd.append('files', f);
+    for (const f of selectedFiles) fd.append('files', f);
 
     const res = await fetch('/api/print', { method: 'POST', body: fd });
     const data = await res.json();
     if (res.ok && data.ok) {
       statusBox.className = 'status ok';
       statusBox.textContent = data.message + ' Temporary files were automatically cleared.';
-      document.getElementById('fileInput').value = '';
-      document.getElementById('fileList').innerHTML = '';
-      document.getElementById('previewCard').style.display = 'none';
-      currentPreviewData = null;
+      clearAllFiles();
     } else {
       throw new Error(data.error || 'Print failed');
     }
