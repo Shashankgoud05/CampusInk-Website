@@ -27,7 +27,7 @@ jobs:
       - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install pyinstaller pywin32 pypdfium2 pillow qrcode pywebview pystray
+          pip install pyinstaller pywin32 pypdfium2 pillow qrcode pywebview pystray python-docx openpyxl python-pptx reportlab
 
       - name: Install NSIS
         run: choco install nsis -y
@@ -35,7 +35,7 @@ jobs:
       - name: Build CampusInk.exe and CampusInk-Setup.exe
         working-directory: desktop
         run: |
-          pyinstaller --noconfirm --onedir --windowed --icon=campusink.ico --name=CampusInk --distpath=dist_rel --hidden-import=clr_loader --hidden-import=pythonnet --hidden-import=win32timezone --collect-all webview app.py
+          pyinstaller --noconfirm --onedir --windowed --icon=campusink.ico --name=CampusInk --distpath=dist_rel --hidden-import=clr_loader --hidden-import=pythonnet --hidden-import=win32timezone --hidden-import=pythoncom --hidden-import=win32com.client --collect-all webview app.py
           & "C:\Program Files (x86)\NSIS\makensis.exe" installer.nsi
 
       - name: Publish Release v1.0.0

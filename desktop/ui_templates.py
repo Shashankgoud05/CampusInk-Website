@@ -264,11 +264,11 @@ MOBILE_HTML = """<!DOCTYPE html>
   </div>
 
   <div class="card">
-    <label>1. Upload Documents (PDF, JPG, PNG)</label>
+    <label>1. Upload Documents (PDF, Word, Excel, PPT, Images, Text)</label>
     <label class="upload-box">
-      <input type="file" id="fileInput" multiple accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/*" onchange="onFilesChanged()" />
-      <div style="font-weight:700; color:var(--cyan);">Tap to Choose PDF or Images</div>
-      <div style="font-size:12px; color:var(--muted); margin-top:4px;">Supports single or multiple files</div>
+      <input type="file" id="fileInput" multiple accept=".pdf,.doc,.docx,.rtf,.odt,.xls,.xlsx,.csv,.ppt,.pptx,.txt,.md,.log,.json,.xml,.html,.htm,.jpg,.jpeg,.png,.webp,.bmp,.tif,.tiff,.gif,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation,text/plain,image/*" onchange="onFilesChanged()" />
+      <div style="font-weight:700; color:var(--cyan);">Tap to Choose Files</div>
+      <div style="font-size:11px; color:var(--muted); margin-top:4px;">PDF • Word (.docx/.doc) • Excel (.xlsx) • PPT (.pptx) • TXT/CSV • JPG/PNG/WebP/BMP/TIFF/GIF</div>
     </label>
     <div id="fileList"></div>
   </div>
@@ -278,11 +278,24 @@ MOBILE_HTML = """<!DOCTYPE html>
     <div class="grid2">
       <div>
         <label>Paper Size</label>
-        <select id="paperSize" onchange="schedulePreview()"><option>A4</option><option>Letter</option><option>Legal</option><option>A3</option></select>
+        <select id="paperSize" onchange="schedulePreview()">
+          <option value="A4">A4 (210×297mm)</option>
+          <option value="Letter">Letter</option>
+          <option value="Legal">Legal</option>
+          <option value="A3">A3</option>
+          <option value="A5">A5</option>
+          <option value="B5">B5</option>
+          <option value="Executive">Executive</option>
+          <option value="4x6">4×6 Photo</option>
+        </select>
       </div>
       <div>
         <label>Orientation</label>
-        <select id="orientation" onchange="schedulePreview()"><option value="portrait">Portrait</option><option value="landscape">Landscape</option></select>
+        <select id="orientation" onchange="schedulePreview()">
+          <option value="portrait">Portrait</option>
+          <option value="landscape">Landscape</option>
+          <option value="auto">Auto-Rotate</option>
+        </select>
       </div>
       <div>
         <label>Color Mode</label>
@@ -302,24 +315,86 @@ MOBILE_HTML = """<!DOCTYPE html>
         </select>
       </div>
       <div>
-        <label>Scaling</label>
-        <select id="scaleMode" onchange="schedulePreview()"><option value="fit">Fit to Page</option><option value="actual">Actual Size</option></select>
+        <label>Duplex (2-Sided)</label>
+        <select id="duplex" onchange="schedulePreview()">
+          <option value="off">Single-Sided</option>
+          <option value="long">Long-Edge Flip</option>
+          <option value="short">Short-Edge Flip</option>
+        </select>
       </div>
     </div>
     <div id="customRangeWrap" style="display:none;">
       <label>Custom Pages (e.g. 1-3,5)</label>
       <input type="text" id="customRange" placeholder="1-3,5" oninput="schedulePreview()" />
     </div>
-    <div class="grid2">
-      <div>
-        <label>Margins</label>
-        <select id="margins" onchange="schedulePreview()"><option value="normal">Normal</option><option value="narrow">Narrow</option><option value="none">None</option></select>
+
+    <details style="margin-top:8px; border-top:1px solid rgba(191,200,214,0.14); padding-top:10px;">
+      <summary style="font-size:12px; font-weight:700; color:var(--cyan); cursor:pointer; margin-bottom:10px;">More Print Options (N-Up, Quality, Tray, Scale, Brightness)</summary>
+      <div class="grid2">
+        <div>
+          <label>Pages per Sheet (N-Up)</label>
+          <select id="pagesPerSheet" onchange="schedulePreview()">
+            <option value="1">1 page / sheet</option>
+            <option value="2">2 pages / sheet</option>
+            <option value="4">4 pages / sheet</option>
+            <option value="6">6 pages / sheet</option>
+            <option value="9">9 pages / sheet</option>
+          </select>
+        </div>
+        <div>
+          <label>Scaling</label>
+          <select id="scaleMode" onchange="toggleCustomScale(); schedulePreview();">
+            <option value="fit">Fit to Page</option>
+            <option value="fill">Fill / Cover</option>
+            <option value="actual">Actual Size</option>
+            <option value="custom">Custom %</option>
+          </select>
+        </div>
+        <div id="customScaleWrap" style="display:none; grid-column:span 2;">
+          <label>Custom Scale % (25–200)</label>
+          <input type="number" id="scalePercent" value="100" min="25" max="200" oninput="schedulePreview()" />
+        </div>
+        <div>
+          <label>Margins</label>
+          <select id="margins" onchange="schedulePreview()">
+            <option value="normal">Normal</option>
+            <option value="narrow">Narrow</option>
+            <option value="wide">Wide</option>
+            <option value="none">None (Borderless)</option>
+          </select>
+        </div>
+        <div>
+          <label>Print Quality</label>
+          <select id="quality">
+            <option value="draft">Draft (150 DPI)</option>
+            <option value="normal" selected>Normal (300 DPI)</option>
+            <option value="high">High (600 DPI)</option>
+          </select>
+        </div>
+        <div>
+          <label>Paper Tray / Source</label>
+          <select id="paperSource">
+            <option value="auto">Auto Select</option>
+            <option value="main">Main Tray</option>
+            <option value="manual">Manual Feed</option>
+            <option value="envelope">Envelope Feed</option>
+          </select>
+        </div>
+        <div>
+          <label>Brightness (<span id="bVal">0</span>%)</label>
+          <input type="range" id="brightness" min="-50" max="50" value="0" oninput="document.getElementById('bVal').textContent=this.value; schedulePreview();" style="width:100%;" />
+        </div>
+        <div style="grid-column:span 2;">
+          <label>Contrast (<span id="cVal">0</span>%)</label>
+          <input type="range" id="contrast" min="-50" max="50" value="0" oninput="document.getElementById('cVal').textContent=this.value; schedulePreview();" style="width:100%;" />
+        </div>
       </div>
-      <div>
-        <label>Duplex</label>
-        <select id="duplex" onchange="schedulePreview()"><option value="false">Single-Sided</option><option value="true">Double-Sided</option></select>
+      <div style="display:flex; flex-direction:column; gap:7px; margin-top:8px; font-size:12px; color:var(--muted);">
+        <label style="display:flex; align-items:center; gap:8px; margin:0; cursor:pointer;"><input type="checkbox" id="collate" checked style="width:auto;" /><span>Collate copies (1,2,3 → 1,2,3)</span></label>
+        <label style="display:flex; align-items:center; gap:8px; margin:0; cursor:pointer;"><input type="checkbox" id="reverseOrder" onchange="schedulePreview()" style="width:auto;" /><span>Reverse page order (last page first)</span></label>
+        <label style="display:flex; align-items:center; gap:8px; margin:0; cursor:pointer;"><input type="checkbox" id="pageBorder" onchange="schedulePreview()" style="width:auto;" /><span>Draw border around each page (great for N-Up)</span></label>
       </div>
-    </div>
+    </details>
   </div>
 
   <div class="card" id="previewCard" style="display:none;">
@@ -427,12 +502,25 @@ function getOptions() {
     orientation: document.getElementById('orientation').value,
     colorMode: document.getElementById('colorMode').value,
     copies: Math.max(1, Math.min(50, Number(document.getElementById('copies').value || 1))),
+    collate: document.getElementById('collate').checked,
+    reverseOrder: document.getElementById('reverseOrder').checked,
     margins: document.getElementById('margins').value,
     pageRangeType: document.getElementById('pageRangeType').value,
     customRange: document.getElementById('customRange').value,
     scaleMode: document.getElementById('scaleMode').value,
-    duplex: document.getElementById('duplex').value === 'true'
+    scalePercent: Math.max(25, Math.min(200, Number(document.getElementById('scalePercent').value || 100))),
+    duplex: document.getElementById('duplex').value,
+    pagesPerSheet: Number(document.getElementById('pagesPerSheet').value || 1),
+    pageBorder: document.getElementById('pageBorder').checked,
+    quality: document.getElementById('quality').value,
+    paperSource: document.getElementById('paperSource').value,
+    brightness: Number(document.getElementById('brightness').value || 0),
+    contrast: Number(document.getElementById('contrast').value || 0)
   };
+}
+function toggleCustomScale() {
+  const v = document.getElementById('scaleMode').value;
+  document.getElementById('customScaleWrap').style.display = v === 'custom' ? 'block' : 'none';
 }
 function toggleCustomRange() {
   const v = document.getElementById('pageRangeType').value;

@@ -1,5 +1,6 @@
 import base64
 import io
+import math
 import os
 import subprocess
 import time
@@ -8,13 +9,19 @@ import win32ui
 import win32gui
 import win32con
 import pypdfium2 as pdfium
-from PIL import Image, ImageWin, ImageOps
+from PIL import Image, ImageDraw, ImageEnhance, ImageOps, ImageSequence, ImageWin
+
+from document_converter import convert_to_printable_path
 
 PAPER_MAP = {
     "A4": win32con.DMPAPER_A4,
     "Letter": win32con.DMPAPER_LETTER,
     "Legal": win32con.DMPAPER_LEGAL,
     "A3": win32con.DMPAPER_A3,
+    "A5": getattr(win32con, "DMPAPER_A5", 11),
+    "B5": getattr(win32con, "DMPAPER_B5", 13),
+    "Executive": getattr(win32con, "DMPAPER_EXECUTIVE", 7),
+    "4x6": getattr(win32con, "DMPAPER_JAPANESE_POSTCARD", 43),
 }
 
 PAPER_DIMENSIONS_MM = {
@@ -22,6 +29,23 @@ PAPER_DIMENSIONS_MM = {
     "Letter": (216, 279),
     "Legal": (216, 356),
     "A3": (297, 420),
+    "A5": (148, 210),
+    "B5": (176, 250),
+    "Executive": (184, 267),
+    "4x6": (102, 152),
+}
+
+TRAY_MAP = {
+    "auto": getattr(win32con, "DMBIN_AUTO", 7),
+    "main": getattr(win32con, "DMBIN_ONLYONE", 1),
+    "manual": getattr(win32con, "DMBIN_MANUAL", 4),
+    "envelope": getattr(win32con, "DMBIN_ENVMANUAL", 6),
+}
+
+QUALITY_DPI = {
+    "draft": (150, 1.8),
+    "normal": (300, 3.0),
+    "high": (600, 4.0),
 }
 
 VIRTUAL_KEYWORDS = (
@@ -204,11 +228,10 @@ def list_printers(include_virtual: bool = False, force_pnp: bool = False) -> lis
                 "supportsDuplex": supports_duplex,
                 "jobs": jobs,
                 "status": status_label,
-                "paperSizes": ["A4", "Letter", "Legal", "A3"],
+                "paperSizes": list(PAPER_DIMENSIONS_MM.keys()),
             }
         )
 
-    # Sort: connected physical first, then default, then alphabetical
     result.sort(key=lambda p: (not p["isConnected"], p["isVirtual"], not p["isDefault"], p["name"].lower()))
     return result
 
@@ -232,48 +255,232 @@ def verify_printer_connected(printer_name: str, include_virtual: bool = False) -
     return True, "Connected"
 
 
-def render_pages_from_file(file_path: str, range_type: str, custom_range: str, color_mode: str) -> list[Image.Image]:
-    """Render selected pages from PDF, JPG, or PNG into PIL RGB images at print resolution."""
-    ext = os.path.splitext(file_path)[1].lower()
-    images: list[Image.Image] = []
-
-    if ext == ".pdf":
-        doc = pdfium.PdfDocument(file_path)
-        total = len(doc)
-        indices = parse_page_selection(total, range_type, custom_range)
-        for idx in indices:
-            page = doc[idx]
-            bitmap = page.render(scale=3.0)
-            pil_img = bitmap.to_pil().convert("RGB")
-            if color_mode == "bw":
-                pil_img = ImageOps.grayscale(pil_img).convert("RGB")
-            images.append(pil_img)
-        doc.close()
+def _normalize_options(options: dict) -> dict:
+    duplex_raw = options.get("duplex", "off")
+    if isinstance(duplex_raw, bool):
+        duplex_mode = "long" if duplex_raw else "off"
     else:
-        with Image.open(file_path) as img:
-            pil_img = ImageOps.exif_transpose(img).convert("RGB")
-            if color_mode == "bw":
-                pil_img = ImageOps.grayscale(pil_img).convert("RGB")
-            images.append(pil_img)
+        ds = str(duplex_raw).lower()
+        duplex_mode = ds if ds in ("off", "long", "short") else ("long" if ds == "true" else "off")
 
-    return images
+    pages_per_sheet = int(options.get("pagesPerSheet", 1) or 1)
+    if pages_per_sheet not in (1, 2, 4, 6, 9):
+        pages_per_sheet = 1
+
+    quality = str(options.get("quality", "normal")).lower()
+    if quality not in QUALITY_DPI:
+        quality = "normal"
+
+    return {
+        "paperSize": options.get("paperSize", "A4") if options.get("paperSize") in PAPER_DIMENSIONS_MM else "A4",
+        "orientation": str(options.get("orientation", "portrait")).lower(),
+        "colorMode": "bw" if str(options.get("colorMode", "color")).lower() == "bw" else "color",
+        "copies": max(1, min(50, int(options.get("copies", 1) or 1))),
+        "collate": bool(options.get("collate", True)),
+        "reverseOrder": bool(options.get("reverseOrder", False)),
+        "margins": str(options.get("margins", "normal")).lower(),
+        "pageRangeType": str(options.get("pageRangeType", "all")).lower(),
+        "customRange": str(options.get("customRange", "")),
+        "scaleMode": str(options.get("scaleMode", "fit")).lower(),
+        "scalePercent": max(25, min(200, int(options.get("scalePercent", 100) or 100))),
+        "duplexMode": duplex_mode,
+        "pagesPerSheet": pages_per_sheet,
+        "pageBorder": bool(options.get("pageBorder", False)),
+        "quality": quality,
+        "paperSource": str(options.get("paperSource", "auto")).lower(),
+        "brightness": max(-50, min(50, int(options.get("brightness", 0) or 0))),
+        "contrast": max(-50, min(50, int(options.get("contrast", 0) or 0))),
+    }
+
+
+def _apply_enhancements(img: Image.Image, opts: dict) -> Image.Image:
+    b = opts["brightness"]
+    c = opts["contrast"]
+    if b != 0:
+        img = ImageEnhance.Brightness(img).enhance(max(0.2, 1.0 + b / 100.0))
+    if c != 0:
+        img = ImageEnhance.Contrast(img).enhance(max(0.2, 1.0 + c / 100.0))
+    if opts["colorMode"] == "bw":
+        img = ImageOps.grayscale(img).convert("RGB")
+    return img
+
+
+def _load_source_pages(file_path: str, opts: dict, render_scale: float) -> tuple[list[tuple[int, Image.Image]], int, list[int], bool]:
+    """Convert non-PDF Office/Text formats if needed and return selected source page images."""
+    converted_path, temp_pdf = convert_to_printable_path(file_path, os.path.dirname(file_path) or None)
+    try:
+        ext = os.path.splitext(converted_path)[1].lower()
+        is_pdf = ext == ".pdf"
+        raw_pages: list[tuple[int, Image.Image]] = []
+        if is_pdf:
+            doc = pdfium.PdfDocument(converted_path)
+            try:
+                total_pages = len(doc)
+                selected_indices = parse_page_selection(total_pages, opts["pageRangeType"], opts["customRange"])
+                if opts["reverseOrder"]:
+                    selected_indices = list(reversed(selected_indices))
+                for idx in selected_indices:
+                    page = doc[idx]
+                    bitmap = page.render(scale=render_scale)
+                    pil_img = bitmap.to_pil().convert("RGB")
+                    raw_pages.append((idx + 1, _apply_enhancements(pil_img, opts)))
+            finally:
+                doc.close()
+        else:
+            with Image.open(converted_path) as img:
+                frames = list(ImageSequence.Iterator(img))
+                total_pages = len(frames)
+                selected_indices = parse_page_selection(total_pages, opts["pageRangeType"], opts["customRange"])
+                if opts["reverseOrder"]:
+                    selected_indices = list(reversed(selected_indices))
+                for idx in selected_indices:
+                    frame = ImageOps.exif_transpose(frames[idx].convert("RGB"))
+                    raw_pages.append((idx + 1, _apply_enhancements(frame, opts)))
+        return raw_pages, total_pages, selected_indices, is_pdf
+    finally:
+        if temp_pdf and os.path.exists(temp_pdf):
+            try:
+                os.remove(temp_pdf)
+            except Exception:
+                pass
+
+
+def _grid_for_nup(nup: int, landscape: bool) -> tuple[int, int]:
+    if nup == 2:
+        return (2, 1) if landscape else (1, 2)
+    if nup == 4:
+        return (2, 2)
+    if nup == 6:
+        return (3, 2) if landscape else (2, 3)
+    if nup == 9:
+        return (3, 3)
+    return (1, 1)
+
+
+def _compose_sheets(
+    source_pages: list[tuple[int, Image.Image]],
+    sheet_w: int,
+    sheet_h: int,
+    opts: dict,
+    is_pdf: bool,
+    src_dpi: float,
+) -> list[tuple[list[int], Image.Image]]:
+    """Compose logical pages into physical paper sheets with margins, scaling, N-Up grid, and borders."""
+    margin_map = {"normal": 0.04, "narrow": 0.015, "wide": 0.07, "none": 0.0}
+    margin_ratio = margin_map.get(opts["margins"], 0.04)
+    pad_x = int(sheet_w * margin_ratio)
+    pad_y = int(sheet_h * margin_ratio)
+    avail_w = max(1, sheet_w - 2 * pad_x)
+    avail_h = max(1, sheet_h - 2 * pad_y)
+
+    nup = opts["pagesPerSheet"]
+    cols, rows = _grid_for_nup(nup, sheet_w >= sheet_h)
+    gap = max(0, int(min(sheet_w, sheet_h) * 0.018)) if nup > 1 else 0
+    cell_w = max(1, (avail_w - gap * (cols - 1)) // cols)
+    cell_h = max(1, (avail_h - gap * (rows - 1)) // rows)
+
+    w_mm, _h_mm = PAPER_DIMENSIONS_MM.get(opts["paperSize"], (210, 297))
+    if sheet_w > sheet_h:
+        w_mm = max(PAPER_DIMENSIONS_MM.get(opts["paperSize"], (210, 297)))
+    else:
+        w_mm = min(PAPER_DIMENSIONS_MM.get(opts["paperSize"], (210, 297)))
+    sheet_dpi = sheet_w / max(1.0, (w_mm / 25.4))
+
+    sheets: list[tuple[list[int], Image.Image]] = []
+    for chunk_start in range(0, len(source_pages), nup):
+        chunk = source_pages[chunk_start : chunk_start + nup]
+        sheet = Image.new("RGB", (sheet_w, sheet_h), (255, 255, 255))
+        draw = ImageDraw.Draw(sheet)
+        page_nums: list[int] = []
+
+        for slot, (page_num, pil_img) in enumerate(chunk):
+            page_nums.append(page_num)
+            col = slot % cols
+            row = slot // cols
+            cx = pad_x + col * (cell_w + gap)
+            cy = pad_y + row * (cell_h + gap)
+            iw, ih = pil_img.size
+
+            if opts["scaleMode"] == "fill":
+                ratio = max(cell_w / max(1, iw), cell_h / max(1, ih))
+                nw = max(1, int(iw * ratio))
+                nh = max(1, int(ih * ratio))
+                resized = pil_img.resize((nw, nh), Image.Resampling.LANCZOS)
+                left = max(0, (nw - cell_w) // 2)
+                top = max(0, (nh - cell_h) // 2)
+                cropped = resized.crop((left, top, left + cell_w, top + cell_h))
+                sheet.paste(cropped, (cx, cy))
+            elif opts["scaleMode"] == "actual" and nup == 1:
+                target_w = max(1, int((iw / (src_dpi if is_pdf else 150.0)) * sheet_dpi))
+                target_h = max(1, int((ih / (src_dpi if is_pdf else 150.0)) * sheet_dpi))
+                ratio = min(1.0, cell_w / target_w, cell_h / target_h)
+                draw_w = max(1, int(target_w * ratio))
+                draw_h = max(1, int(target_h * ratio))
+                resized = pil_img.resize((draw_w, draw_h), Image.Resampling.LANCZOS)
+                sheet.paste(resized, (cx + (cell_w - draw_w) // 2, cy + (cell_h - draw_h) // 2))
+            elif opts["scaleMode"] == "custom":
+                pct = opts["scalePercent"] / 100.0
+                base_ratio = min(cell_w / max(1, iw), cell_h / max(1, ih))
+                draw_w = max(1, int(iw * base_ratio * pct))
+                draw_h = max(1, int(ih * base_ratio * pct))
+                resized = pil_img.resize((draw_w, draw_h), Image.Resampling.LANCZOS)
+                if draw_w > cell_w or draw_h > cell_h:
+                    left = max(0, (draw_w - cell_w) // 2)
+                    top = max(0, (draw_h - cell_h) // 2)
+                    cropped = resized.crop((left, top, left + min(cell_w, draw_w), top + min(cell_h, draw_h)))
+                    sheet.paste(cropped, (cx + (cell_w - cropped.width) // 2, cy + (cell_h - cropped.height) // 2))
+                else:
+                    sheet.paste(resized, (cx + (cell_w - draw_w) // 2, cy + (cell_h - draw_h) // 2))
+            else:
+                ratio = min(cell_w / max(1, iw), cell_h / max(1, ih))
+                draw_w = max(1, int(iw * ratio))
+                draw_h = max(1, int(ih * ratio))
+                resized = pil_img.resize((draw_w, draw_h), Image.Resampling.LANCZOS)
+                sheet.paste(resized, (cx + (cell_w - draw_w) // 2, cy + (cell_h - draw_h) // 2))
+
+            if opts["pageBorder"]:
+                draw.rectangle([cx, cy, cx + cell_w - 1, cy + cell_h - 1], outline=(100, 116, 139), width=max(1, sheet_w // 400))
+
+        sheets.append((page_nums, sheet))
+    return sheets
+
+
+def _resolve_orientation(orientation: str, source_pages: list[tuple[int, Image.Image]], nup: int) -> str:
+    if orientation in ("portrait", "landscape"):
+        return orientation
+    # Auto orientation based on first page aspect (swapped when 2-up/6-up looks cleaner)
+    if source_pages:
+        iw, ih = source_pages[0][1].size
+        is_src_land = iw > ih
+        if nup in (2, 6):
+            return "portrait" if is_src_land else "landscape"
+        return "landscape" if is_src_land else "portrait"
+    return "portrait"
+
+
+def render_pages_from_file(file_path: str, range_type: str, custom_range: str, color_mode: str) -> list[Image.Image]:
+    """Legacy convenience wrapper returning rendered pages."""
+    opts = _normalize_options(
+        {
+            "pageRangeType": range_type,
+            "customRange": custom_range,
+            "colorMode": color_mode,
+        }
+    )
+    pages, _t, _s, _p = _load_source_pages(file_path, opts, render_scale=3.0)
+    return [im for _, im in pages]
 
 
 def print_document(printer_name: str, file_path: str, options: dict, job_title: str = "CampusInk Job") -> dict:
-    """Spool a PDF/JPG/PNG file to a real Windows printer using native GDI + DEVMODE."""
-    paper_size = options.get("paperSize", "A4")
-    orientation = options.get("orientation", "portrait")
-    color_mode = options.get("colorMode", "color")
-    copies = max(1, min(50, int(options.get("copies", 1))))
-    margins = options.get("margins", "normal")
-    range_type = options.get("pageRangeType", "all")
-    custom_range = options.get("customRange", "")
-    scale_mode = options.get("scaleMode", "fit")
-    duplex = options.get("duplex", False)
+    """Spool PDF, Word, Excel, PowerPoint, Text, or Image files to a Windows printer with full options."""
+    opts = _normalize_options(options)
+    dpi_val, pdf_scale = QUALITY_DPI[opts["quality"]]
 
-    images = render_pages_from_file(file_path, range_type, custom_range, color_mode)
-    if not images:
+    source_pages, _total, _selected, is_pdf = _load_source_pages(file_path, opts, render_scale=pdf_scale)
+    if not source_pages:
         raise ValueError("No pages selected to print.")
+
+    final_orientation = _resolve_orientation(opts["orientation"], source_pages, opts["pagesPerSheet"])
 
     hprinter = win32print.OpenPrinter(printer_name)
     try:
@@ -284,23 +491,29 @@ def print_document(printer_name: str, file_path: str, options: dict, job_title: 
                 win32con.DM_PAPERSIZE
                 | win32con.DM_ORIENTATION
                 | win32con.DM_COLOR
-                | win32con.DM_COPIES
+                | win32con.DM_PRINTQUALITY
+                | win32con.DM_DEFAULTSOURCE
+                | win32con.DM_DUPLEX
             )
-            devmode.PaperSize = PAPER_MAP.get(paper_size, win32con.DMPAPER_A4)
+            devmode.PaperSize = PAPER_MAP.get(opts["paperSize"], win32con.DMPAPER_A4)
             devmode.Orientation = (
                 win32con.DMORIENT_LANDSCAPE
-                if orientation == "landscape"
+                if final_orientation == "landscape"
                 else win32con.DMORIENT_PORTRAIT
             )
             devmode.Color = (
                 win32con.DMCOLOR_MONOCHROME
-                if color_mode == "bw"
+                if opts["colorMode"] == "bw"
                 else win32con.DMCOLOR_COLOR
             )
-            devmode.Copies = copies
-            if duplex:
-                devmode.Fields |= win32con.DM_DUPLEX
+            devmode.PrintQuality = dpi_val
+            devmode.DefaultSource = TRAY_MAP.get(opts["paperSource"], TRAY_MAP["auto"])
+            if opts["duplexMode"] == "long":
                 devmode.Duplex = win32con.DMDUP_VERTICAL
+            elif opts["duplexMode"] == "short":
+                devmode.Duplex = win32con.DMDUP_HORIZONTAL
+            else:
+                devmode.Duplex = win32con.DMDUP_SIMPLEX
 
         hdc = win32gui.CreateDC("WINSPOOL", printer_name, devmode)
         dc = win32ui.CreateDCFromHandle(hdc)
@@ -308,39 +521,29 @@ def print_document(printer_name: str, file_path: str, options: dict, job_title: 
             printable_w = dc.GetDeviceCaps(win32con.HORZRES)
             printable_h = dc.GetDeviceCaps(win32con.VERTRES)
 
-            margin_ratio = 0.04 if margins == "normal" else 0.015 if margins == "narrow" else 0.0
-            pad_x = int(printable_w * margin_ratio)
-            pad_y = int(printable_h * margin_ratio)
-            avail_w = max(1, printable_w - 2 * pad_x)
-            avail_h = max(1, printable_h - 2 * pad_y)
+            composed_sheets = _compose_sheets(
+                source_pages,
+                printable_w,
+                printable_h,
+                opts,
+                is_pdf=is_pdf,
+                src_dpi=72.0 * pdf_scale,
+            )
 
             dc.StartDoc(job_title)
-            for _copy in range(copies):
-                for img in images:
-                    dc.StartPage()
-                    iw, ih = img.size
+            copies = opts["copies"]
+            if opts["collate"]:
+                order = [img for _nums, img in composed_sheets] * copies
+            else:
+                order = []
+                for _nums, img in composed_sheets:
+                    order.extend([img] * copies)
 
-                    if scale_mode == "actual":
-                        dpi_x = dc.GetDeviceCaps(win32con.LOGPIXELSX) or 300
-                        dpi_y = dc.GetDeviceCaps(win32con.LOGPIXELSY) or 300
-                        target_w = int((iw / 216.0) * dpi_x)
-                        target_h = int((ih / 216.0) * dpi_y)
-                        ratio = min(1.0, avail_w / max(1, target_w), avail_h / max(1, target_h))
-                        draw_w = int(target_w * ratio)
-                        draw_h = int(target_h * ratio)
-                    else:
-                        ratio = min(avail_w / max(1, iw), avail_h / max(1, ih))
-                        draw_w = int(iw * ratio)
-                        draw_h = int(ih * ratio)
-
-                    x0 = pad_x + (avail_w - draw_w) // 2
-                    y0 = pad_y + (avail_h - draw_h) // 2
-                    x1 = x0 + draw_w
-                    y1 = y0 + draw_h
-
-                    dib = ImageWin.Dib(img)
-                    dib.draw(dc.GetHandleOutput(), (x0, y0, x1, y1))
-                    dc.EndPage()
+            for img in order:
+                dc.StartPage()
+                dib = ImageWin.Dib(img)
+                dib.draw(dc.GetHandleOutput(), (0, 0, printable_w, printable_h))
+                dc.EndPage()
             dc.EndDoc()
         finally:
             dc.DeleteDC()
@@ -348,26 +551,23 @@ def print_document(printer_name: str, file_path: str, options: dict, job_title: 
         win32print.ClosePrinter(hprinter)
 
     return {
-        "printedPages": len(images),
-        "copies": copies,
+        "printedPages": len(source_pages),
+        "printedSheets": len(composed_sheets),
+        "copies": opts["copies"],
         "printer": printer_name,
     }
 
 
 def render_preview_pages(file_path: str, options: dict, max_pages: int = 20) -> dict:
-    """Render WYSIWYG virtual sheet previews matching print settings."""
-    paper_size = options.get("paperSize", "A4")
-    orientation = options.get("orientation", "portrait")
-    color_mode = options.get("colorMode", "color")
-    copies = max(1, min(50, int(options.get("copies", 1))))
-    margins = options.get("margins", "normal")
-    range_type = options.get("pageRangeType", "all")
-    custom_range = options.get("customRange", "")
-    scale_mode = options.get("scaleMode", "fit")
-    duplex = bool(options.get("duplex", False))
+    """Render WYSIWYG virtual paper sheet previews for PDF, Word, Excel, PPT, Text, and Images."""
+    opts = _normalize_options(options)
+    source_pages, total_pages, selected_indices, is_pdf = _load_source_pages(file_path, opts, render_scale=1.35)
+    if not source_pages:
+        raise ValueError("No pages match the selected page range.")
 
-    w_mm, h_mm = PAPER_DIMENSIONS_MM.get(paper_size, (210, 297))
-    if orientation == "landscape":
+    final_orientation = _resolve_orientation(opts["orientation"], source_pages, opts["pagesPerSheet"])
+    w_mm, h_mm = PAPER_DIMENSIONS_MM.get(opts["paperSize"], (210, 297))
+    if final_orientation == "landscape":
         w_mm, h_mm = h_mm, w_mm
 
     long_edge_px = 760
@@ -378,91 +578,52 @@ def render_preview_pages(file_path: str, options: dict, max_pages: int = 20) -> 
         sheet_h = long_edge_px
         sheet_w = max(1, int(round(long_edge_px * (w_mm / h_mm))))
 
-    margin_ratio = 0.04 if margins == "normal" else 0.015 if margins == "narrow" else 0.0
-    pad_x = int(sheet_w * margin_ratio)
-    pad_y = int(sheet_h * margin_ratio)
-    avail_w = max(1, sheet_w - 2 * pad_x)
-    avail_h = max(1, sheet_h - 2 * pad_y)
-
-    ext = os.path.splitext(file_path)[1].lower()
-    raw_pages: list[tuple[int, Image.Image]] = []
-    total_pages = 0
-    selected_indices: list[int] = []
-
-    if ext == ".pdf":
-        doc = pdfium.PdfDocument(file_path)
-        try:
-            total_pages = len(doc)
-            selected_indices = parse_page_selection(total_pages, range_type, custom_range)
-            for idx in selected_indices[:max_pages]:
-                page = doc[idx]
-                bitmap = page.render(scale=1.35)
-                pil_img = bitmap.to_pil().convert("RGB")
-                raw_pages.append((idx + 1, pil_img))
-        finally:
-            doc.close()
-    else:
-        total_pages = 1
-        selected_indices = [0]
-        with Image.open(file_path) as img:
-            pil_img = ImageOps.exif_transpose(img).convert("RGB")
-            raw_pages.append((1, pil_img))
+    composed = _compose_sheets(
+        source_pages,
+        sheet_w,
+        sheet_h,
+        opts,
+        is_pdf=is_pdf,
+        src_dpi=72.0 * 1.35,
+    )
 
     preview_pages = []
-    for page_num, pil_img in raw_pages:
-        if color_mode == "bw":
-            pil_img = ImageOps.grayscale(pil_img).convert("RGB")
-
-        sheet = Image.new("RGB", (sheet_w, sheet_h), (255, 255, 255))
-        iw, ih = pil_img.size
-
-        if scale_mode == "actual":
-            preview_dpi = sheet_w / max(1.0, (w_mm / 25.4))
-            src_dpi = 97.2 if ext == ".pdf" else 150.0
-            target_w = max(1, int((iw / src_dpi) * preview_dpi))
-            target_h = max(1, int((ih / src_dpi) * preview_dpi))
-            ratio = min(1.0, avail_w / target_w, avail_h / target_h)
-            draw_w = max(1, int(target_w * ratio))
-            draw_h = max(1, int(target_h * ratio))
-        else:
-            ratio = min(avail_w / max(1, iw), avail_h / max(1, ih))
-            draw_w = max(1, int(iw * ratio))
-            draw_h = max(1, int(ih * ratio))
-
-        resized = pil_img.resize((draw_w, draw_h), Image.Resampling.LANCZOS)
-        x0 = pad_x + (avail_w - draw_w) // 2
-        y0 = pad_y + (avail_h - draw_h) // 2
-        sheet.paste(resized, (x0, y0))
-
+    for page_nums, sheet in composed[:max_pages]:
         buf = io.BytesIO()
         sheet.save(buf, format="JPEG", quality=82, optimize=True)
         b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+        label = str(page_nums[0]) if len(page_nums) == 1 else f"{page_nums[0]}–{page_nums[-1]}"
         preview_pages.append(
             {
-                "pageNumber": page_num,
+                "pageNumber": label,
                 "width": sheet_w,
                 "height": sheet_h,
                 "dataUrl": f"data:image/jpeg;base64,{b64}",
             }
         )
 
-    selected_count = len(selected_indices)
-    total_images = selected_count * copies
-    physical_sheets = (total_images + 1) // 2 if duplex else total_images
+    total_sides = len(composed) * opts["copies"]
+    physical_sheets = (total_sides + 1) // 2 if opts["duplexMode"] != "off" else total_sides
 
     return {
         "ok": True,
         "totalPages": total_pages,
-        "selectedPages": selected_count,
-        "selectedPageNumbers": [i + 1 for i in selected_indices[:max_pages]],
-        "truncated": selected_count > max_pages,
-        "copies": copies,
-        "duplex": duplex,
+        "selectedPages": len(selected_indices),
+        "sheetCount": len(composed),
+        "truncated": len(composed) > max_pages,
+        "copies": opts["copies"],
+        "duplex": opts["duplexMode"] != "off",
+        "duplexMode": opts["duplexMode"],
+        "pagesPerSheet": opts["pagesPerSheet"],
+        "collate": opts["collate"],
+        "reverseOrder": opts["reverseOrder"],
+        "quality": opts["quality"],
         "physicalSheets": physical_sheets,
-        "paperSize": paper_size,
-        "orientation": orientation,
-        "colorMode": color_mode,
-        "margins": margins,
-        "scaleMode": scale_mode,
+        "paperSize": opts["paperSize"],
+        "orientation": final_orientation,
+        "colorMode": opts["colorMode"],
+        "margins": opts["margins"],
+        "scaleMode": opts["scaleMode"],
+        "scalePercent": opts["scalePercent"],
         "pages": preview_pages,
     }

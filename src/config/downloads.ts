@@ -29,14 +29,14 @@ export const DOWNLOAD_CONFIG: DownloadConfig = {
   installerUrl: import.meta.env.DEV
     ? '/downloads/CampusInk-Setup.exe'
     : 'https://github.com/Shashankgoud05/CampusInk-Website/releases/download/v1.0.0/CampusInk-Setup.exe',
-  installerFileSize: '25.6 MB',
+  installerFileSize: '30.9 MB',
   releaseDate: '2026-12-29',
   supportedOperatingSystems: ['Windows 10 (64-bit)', 'Windows 11 (64-bit)'],
-  sha256Checksum: 'D7A959224672814246585565997DEE460C6470E9BCD9456D346E9FC0899F0558',
+  sha256Checksum: 'E7893E2AA4BD10346C3FC09F9407540B8BA0858DDDFD40AF05D08A1974F28A67',
   downloadAvailable: true,
   androidApkUrl: '/downloads/CampusInk.apk',
   androidApkSize: '56.9 KB',
-  androidApkSha256: 'D70828705AF03491DBDE90E980523A8A46185FE44F4DF51A921A7CC18EBD75C5',
+  androidApkSha256: 'F5DA87EA5E09F8EFFDE1D61A45F0A85599CB6E9862284AB9B7B433CD86234637',
   androidApkAvailable: true,
   releaseNotesUrl: '/release-notes',
   platforms: [

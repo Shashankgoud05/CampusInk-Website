@@ -196,14 +196,14 @@ export const FEATURES_LIST = [
   },
   {
     num: '05',
-    title: 'Multiple File Upload',
-    description: 'Upload single or batched PDF, JPG, and PNG documents directly from your phone storage.',
-    tag: 'Multi-File',
+    title: 'Multiple File & Format Upload',
+    description: 'Upload PDF, Word (.docx/.doc), Excel (.xlsx), PPT (.pptx), TXT/CSV, and JPG/PNG/WebP/BMP/TIFF/GIF files directly from your phone.',
+    tag: 'Universal Files',
   },
   {
     num: '06',
     title: 'Professional Print Settings',
-    description: 'Control paper size, orientation, color/B&W, copies, margins, page ranges, scaling, and duplex.',
+    description: 'Control paper size (A4/Letter/Legal/A3/A5/B5/4×6), orientation, color/B&W, copies, collate, reverse order, N-Up (2/4/6/9), DPI quality, tray, margins, scaling, brightness/contrast, page borders, and long/short-edge duplex.',
     tag: 'Full Control',
   },
   {
@@ -290,9 +290,9 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'multi-upload',
     category: 'sessions',
-    question: 'Can I upload multiple documents?',
+    question: 'Can I upload multiple documents and different file formats?',
     answer:
-      'Yes. The mobile upload interface supports both single-file and multi-file uploads for PDF, JPG, and PNG documents within an active session.',
+      'Yes. You can upload single or multiple PDF, Word (.docx/.doc/.rtf/.odt), Excel (.xlsx/.xls/.csv), PowerPoint (.pptx/.ppt), Text/HTML/MD, and Image (.jpg/.png/.webp/.bmp/.tiff/.gif) files directly in an active session.',
   },
   {
     id: 'selected-pages',
