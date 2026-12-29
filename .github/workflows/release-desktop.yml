@@ -36,8 +36,8 @@ jobs:
         working-directory: desktop
         run: |
           python make_icon.py
-          pyinstaller --noconfirm --onefile --windowed --icon=campusink.ico --name=CampusInk --hidden-import=clr_loader --hidden-import=pythonnet --hidden-import=win32timezone app.py
-          "C:\Program Files (x86)\NSIS\makensis.exe" installer.nsi
+          pyinstaller --noconfirm --onedir --windowed --icon=campusink.ico --name=CampusInk --distpath=dist_rel --hidden-import=clr_loader --hidden-import=pythonnet --hidden-import=win32timezone --collect-all webview app.py
+          & "C:\Program Files (x86)\NSIS\makensis.exe" installer.nsi
 
       - name: Publish Release v1.0.0
         uses: softprops/action-gh-release@v2

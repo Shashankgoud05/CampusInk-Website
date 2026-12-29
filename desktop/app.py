@@ -7,14 +7,28 @@ import socket
 import tempfile
 import threading
 import time
+import traceback
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+LOG_PATH = os.path.join(tempfile.gettempdir(), "campusink_station.log")
+
+
+def _log(msg: str):
+    try:
+        with open(LOG_PATH, "a", encoding="utf-8") as lf:
+            lf.write(f"[{time.strftime('%H:%M:%S')}] {msg}\n")
+    except Exception:
+        pass
+
+
+_log("Booting CampusInk...")
 import qrcode
 import webview
 
 from printer_engine import list_printers, print_document
 from ui_templates import DESKTOP_HTML, MOBILE_HTML
+_log("Imports complete.")
 
 
 def get_lan_ip() -> str:
@@ -299,37 +313,60 @@ def make_handler(state: StationState):
     return CampusInkHandler
 
 
+class FastHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+
+    def server_bind(self):
+        _log("server_bind: binding socket...")
+        self.socket.bind(self.server_address)
+        self.server_address = self.socket.getsockname()
+        self.server_name = "localhost"
+        self.server_port = self.server_address[1]
+        _log(f"server_bind: bound {self.server_port}")
+
+
 def find_free_port(preferred: int = 8765) -> int:
-    for port in (preferred, 8766, 8767, 0):
+    for port in (preferred, 8766, 8767, 5055, 8085, 8888, 9090, 0):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
             try:
                 s.bind(("0.0.0.0", port))
                 return s.getsockname()[1]
             except OSError:
                 continue
-    return 8765
+    return 0
 
 
 def main():
-    port = find_free_port(8765)
-    state = StationState(port)
-    server = ThreadingHTTPServer(("0.0.0.0", port), make_handler(state))
-    srv_thread = threading.Thread(target=server.serve_forever, daemon=True)
-    srv_thread.start()
-
+    _log("Starting main()...")
     try:
-        webview.create_window(
-            "CampusInk Desktop Station",
-            f"http://127.0.0.1:{port}/desktop",
-            width=1060,
-            height=760,
-            min_size=(860, 640),
-            background_color="#05070D",
-        )
-        webview.start()
-    finally:
-        server.shutdown()
-        shutil.rmtree(state.temp_dir, ignore_errors=True)
+        port = find_free_port(8765)
+        _log(f"Selected port {port}, initializing StationState...")
+        state = StationState(port)
+        _log("StationState ready, starting HTTP server...")
+        server = FastHTTPServer(("0.0.0.0", port), make_handler(state))
+        port = server.server_port
+        state.port = port
+        srv_thread = threading.Thread(target=server.serve_forever, daemon=True)
+        srv_thread.start()
+        _log(f"HTTP server listening on 0.0.0.0:{port} (LAN IP: {state.lan_ip})")
+
+        try:
+            webview.create_window(
+                "CampusInk Desktop Station",
+                f"http://127.0.0.1:{port}/desktop",
+                width=1060,
+                height=760,
+                min_size=(860, 640),
+                background_color="#05070D",
+            )
+            _log("Launching webview...")
+            webview.start()
+        finally:
+            server.shutdown()
+            shutil.rmtree(state.temp_dir, ignore_errors=True)
+    except Exception:
+        _log("FATAL:\n" + traceback.format_exc())
+        raise
 
 
 if __name__ == "__main__":

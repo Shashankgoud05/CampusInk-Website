@@ -73,17 +73,20 @@ def list_printers() -> list[dict]:
         driver = info.get("pDriverName", "")
         status_code = info.get("Status", 0)
         jobs = info.get("cJobs", 0)
+        devmode = info.get("pDevMode")
 
+        # Read capabilities from cached DEVMODE to avoid slow/hanging printer driver DLL calls
         supports_color = True
         supports_duplex = False
-        try:
-            supports_color = bool(win32print.DeviceCapabilities(name, port, DC_COLORDEVICE))
-        except Exception:
-            supports_color = True
-        try:
-            supports_duplex = bool(win32print.DeviceCapabilities(name, port, DC_DUPLEX))
-        except Exception:
-            supports_duplex = False
+        if devmode is not None:
+            try:
+                supports_color = bool(devmode.Fields & win32con.DM_COLOR)
+            except Exception:
+                supports_color = True
+            try:
+                supports_duplex = bool(devmode.Fields & win32con.DM_DUPLEX)
+            except Exception:
+                supports_duplex = False
 
         # Infer connection type cleanly from Windows port
         port_upper = port.upper()

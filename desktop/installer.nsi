@@ -23,7 +23,7 @@ SetCompressor /SOLID lzma
 
 Section "CampusInk Desktop Station" SecMain
   SetOutPath "$INSTDIR"
-  File "dist\CampusInk.exe"
+  File /r "dist_rel\CampusInk\*.*"
   File "campusink.ico"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
 
