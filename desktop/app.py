@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 LOG_PATH = os.path.join(tempfile.gettempdir(), "campusink_station.log")
 CONFIG_DIR = os.path.join(os.environ.get("LOCALAPPDATA", tempfile.gettempdir()), "CampusInk")
 CONFIG_FILE = os.path.join(CONFIG_DIR, "settings.json")
-DEFAULT_RELAY_URL = os.environ.get("CAMPUSINK_RELAY_URL", "https://campusink-relay.onrender.com").rstrip("/")
+DEFAULT_RELAY_URL = os.environ.get("CAMPUSINK_RELAY_URL", "https://campusink-website.onrender.com").rstrip("/")
 
 
 def _log(msg: str):
@@ -32,7 +32,7 @@ _log("Booting CampusInk...")
 import qrcode
 import webview
 
-from printer_engine import list_printers, print_document
+from printer_engine import list_printers, print_document, render_preview_pages
 from ui_templates import DESKTOP_HTML, MOBILE_HTML
 _log("Imports complete.")
 
@@ -423,6 +423,35 @@ def make_handler(state: StationState):
                     state.relay_status = "Connecting to Cloud Relay..." if url else "Local Wi-Fi Only"
                 save_relay_url(url)
                 self._send_json(200, {"ok": True})
+                return
+
+            if path == "/api/preview":
+                state.ensure_session_fresh()
+                try:
+                    fields, files = parse_multipart(self.headers, body)
+                    token = fields.get("token", "")
+                    if token != state.token:
+                        self._send_json(403, {"error": "Session expired. Please scan the latest QR code."})
+                        return
+                    if not files:
+                        self._send_json(400, {"error": "No file provided for preview."})
+                        return
+
+                    options = json.loads(fields.get("options", "{}"))
+                    filename, content = files[0]
+                    safe_name = f"prev_{secrets.token_hex(4)}_{filename}"
+                    tmp_path = os.path.join(state.temp_dir, safe_name)
+                    with open(tmp_path, "wb") as f:
+                        f.write(content)
+                    try:
+                        preview = render_preview_pages(tmp_path, options, max_pages=20)
+                        preview["filename"] = filename
+                    finally:
+                        if os.path.exists(tmp_path):
+                            os.remove(tmp_path)
+                    self._send_json(200, preview)
+                except Exception as exc:
+                    self._send_json(500, {"error": str(exc)})
                 return
 
             if path == "/api/print":

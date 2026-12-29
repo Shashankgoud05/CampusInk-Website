@@ -1,3 +1,5 @@
+import base64
+import io
 import os
 import win32print
 import win32ui
@@ -11,6 +13,14 @@ PAPER_MAP = {
     "Letter": win32con.DMPAPER_LETTER,
     "Legal": win32con.DMPAPER_LEGAL,
     "A3": win32con.DMPAPER_A3,
+}
+
+# Standard paper aspect ratios (width / height in portrait)
+PAPER_DIMENSIONS_MM = {
+    "A4": (210, 297),
+    "Letter": (216, 279),
+    "Legal": (216, 356),
+    "A3": (297, 420),
 }
 
 # Constants from wingdi.h in case win32con misses any
@@ -242,4 +252,118 @@ def print_document(printer_name: str, file_path: str, options: dict, job_title: 
         "printedPages": len(images),
         "copies": copies,
         "printer": printer_name,
+    }
+
+
+def render_preview_pages(file_path: str, options: dict, max_pages: int = 20) -> dict:
+    """Render WYSIWYG virtual sheet previews matching print settings (paper size, orientation, margins, scaling, color/B&W, page range)."""
+    paper_size = options.get("paperSize", "A4")
+    orientation = options.get("orientation", "portrait")
+    color_mode = options.get("colorMode", "color")
+    copies = max(1, min(50, int(options.get("copies", 1))))
+    margins = options.get("margins", "normal")
+    range_type = options.get("pageRangeType", "all")
+    custom_range = options.get("customRange", "")
+    scale_mode = options.get("scaleMode", "fit")
+    duplex = bool(options.get("duplex", False))
+
+    w_mm, h_mm = PAPER_DIMENSIONS_MM.get(paper_size, (210, 297))
+    if orientation == "landscape":
+        w_mm, h_mm = h_mm, w_mm
+
+    long_edge_px = 760
+    if w_mm >= h_mm:
+        sheet_w = long_edge_px
+        sheet_h = max(1, int(round(long_edge_px * (h_mm / w_mm))))
+    else:
+        sheet_h = long_edge_px
+        sheet_w = max(1, int(round(long_edge_px * (w_mm / h_mm))))
+
+    margin_ratio = 0.04 if margins == "normal" else 0.015 if margins == "narrow" else 0.0
+    pad_x = int(sheet_w * margin_ratio)
+    pad_y = int(sheet_h * margin_ratio)
+    avail_w = max(1, sheet_w - 2 * pad_x)
+    avail_h = max(1, sheet_h - 2 * pad_y)
+
+    ext = os.path.splitext(file_path)[1].lower()
+    raw_pages: list[tuple[int, Image.Image]] = []
+    total_pages = 0
+    selected_indices: list[int] = []
+
+    if ext == ".pdf":
+        doc = pdfium.PdfDocument(file_path)
+        try:
+            total_pages = len(doc)
+            selected_indices = parse_page_selection(total_pages, range_type, custom_range)
+            for idx in selected_indices[:max_pages]:
+                page = doc[idx]
+                bitmap = page.render(scale=1.35)
+                pil_img = bitmap.to_pil().convert("RGB")
+                raw_pages.append((idx + 1, pil_img))
+        finally:
+            doc.close()
+    else:
+        total_pages = 1
+        selected_indices = [0]
+        with Image.open(file_path) as img:
+            pil_img = ImageOps.exif_transpose(img).convert("RGB")
+            raw_pages.append((1, pil_img))
+
+    preview_pages = []
+    for page_num, pil_img in raw_pages:
+        if color_mode == "bw":
+            pil_img = ImageOps.grayscale(pil_img).convert("RGB")
+
+        sheet = Image.new("RGB", (sheet_w, sheet_h), (255, 255, 255))
+        iw, ih = pil_img.size
+
+        if scale_mode == "actual":
+            preview_dpi = sheet_w / max(1.0, (w_mm / 25.4))
+            src_dpi = 97.2 if ext == ".pdf" else 150.0
+            target_w = max(1, int((iw / src_dpi) * preview_dpi))
+            target_h = max(1, int((ih / src_dpi) * preview_dpi))
+            ratio = min(1.0, avail_w / target_w, avail_h / target_h)
+            draw_w = max(1, int(target_w * ratio))
+            draw_h = max(1, int(target_h * ratio))
+        else:
+            ratio = min(avail_w / max(1, iw), avail_h / max(1, ih))
+            draw_w = max(1, int(iw * ratio))
+            draw_h = max(1, int(ih * ratio))
+
+        resized = pil_img.resize((draw_w, draw_h), Image.Resampling.LANCZOS)
+        x0 = pad_x + (avail_w - draw_w) // 2
+        y0 = pad_y + (avail_h - draw_h) // 2
+        sheet.paste(resized, (x0, y0))
+
+        buf = io.BytesIO()
+        sheet.save(buf, format="JPEG", quality=82, optimize=True)
+        b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+        preview_pages.append(
+            {
+                "pageNumber": page_num,
+                "width": sheet_w,
+                "height": sheet_h,
+                "dataUrl": f"data:image/jpeg;base64,{b64}",
+            }
+        )
+
+    selected_count = len(selected_indices)
+    total_images = selected_count * copies
+    physical_sheets = (total_images + 1) // 2 if duplex else total_images
+
+    return {
+        "ok": True,
+        "totalPages": total_pages,
+        "selectedPages": selected_count,
+        "selectedPageNumbers": [i + 1 for i in selected_indices[:max_pages]],
+        "truncated": selected_count > max_pages,
+        "copies": copies,
+        "duplex": duplex,
+        "physicalSheets": physical_sheets,
+        "paperSize": paper_size,
+        "orientation": orientation,
+        "colorMode": color_mode,
+        "margins": margins,
+        "scaleMode": scale_mode,
+        "pages": preview_pages,
     }

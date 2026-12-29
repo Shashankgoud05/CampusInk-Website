@@ -196,6 +196,27 @@ MOBILE_HTML = """<!DOCTYPE html>
   .file-item { background:rgba(255,255,255,0.04); padding:8px 10px; border-radius:8px; font-size:12px; margin-top:6px; display:flex; justify-content:space-between; }
   .print-btn { width:100%; background:var(--blue); color:var(--text); border:none; border-radius:14px; padding:15px; font-size:16px; font-weight:700; cursor:pointer; }
   .print-btn:disabled { opacity:0.5; }
+  .preview-btn { width:100%; background:rgba(0,229,255,0.12); color:var(--cyan); border:1px solid rgba(0,229,255,0.45); border-radius:14px; padding:13px; font-size:14px; font-weight:700; cursor:pointer; margin-bottom:10px; }
+  .preview-btn:disabled { opacity:0.45; }
+  .preview-tabs { display:flex; gap:6px; overflow-x:auto; margin-bottom:10px; padding-bottom:2px; }
+  .preview-tab { background:rgba(255,255,255,0.06); color:var(--muted); border:1px solid rgba(191,200,214,0.2); border-radius:999px; padding:5px 11px; font-size:11px; white-space:nowrap; cursor:pointer; }
+  .preview-tab.active { background:rgba(0,229,255,0.18); color:var(--cyan); border-color:rgba(0,229,255,0.55); font-weight:600; }
+  .sheet-stage { background:#05070D; border:1px solid rgba(191,200,214,0.14); border-radius:14px; padding:16px; display:flex; flex-direction:column; align-items:center; justify-content:center; min-height:220px; position:relative; }
+  .sheet-wrap { position:relative; background:#FFFFFF; border-radius:4px; box-shadow:0 12px 32px rgba(0,0,0,0.55); overflow:hidden; max-width:100%; }
+  .sheet-wrap img { display:block; max-width:100%; max-height:360px; width:auto; height:auto; }
+  .margin-guide { position:absolute; pointer-events:none; border:1px dashed rgba(37,99,255,0.5); border-radius:1px; }
+  .preview-nav { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:10px; }
+  .preview-nav button { background:rgba(255,255,255,0.06); color:var(--text); border:1px solid rgba(191,200,214,0.2); border-radius:10px; padding:7px 12px; font-size:12px; font-weight:600; cursor:pointer; }
+  .preview-nav button:disabled { opacity:0.35; cursor:default; }
+  .preview-meta { font-size:11px; color:var(--muted); text-align:center; margin-top:8px; line-height:1.45; }
+  .preview-meta b { color:var(--cyan); }
+  .modal-bg { position:fixed; inset:0; background:rgba(5,7,13,0.92); backdrop-filter:blur(8px); display:none; flex-direction:column; z-index:999; padding:16px; }
+  .modal-bg.open { display:flex; }
+  .modal-top { display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; }
+  .modal-body { flex:1; overflow:auto; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:8px; }
+  .modal-body img { max-width:100%; max-height:72vh; background:#fff; border-radius:6px; box-shadow:0 16px 48px rgba(0,0,0,0.65); }
+  .modal-actions { display:flex; gap:10px; margin-top:12px; }
+  .modal-actions button { flex:1; padding:13px; border-radius:12px; font-size:14px; font-weight:700; cursor:pointer; border:none; }
   .status { margin-top:12px; font-size:13px; padding:12px; border-radius:12px; display:none; }
   .status.ok { display:block; background:rgba(34,230,161,0.15); color:var(--green); border:1px solid rgba(34,230,161,0.35); }
   .status.err { display:block; background:rgba(248,113,113,0.15); color:#FCA5A5; border:1px solid rgba(248,113,113,0.35); }
@@ -227,23 +248,23 @@ MOBILE_HTML = """<!DOCTYPE html>
     <div class="grid2">
       <div>
         <label>Paper Size</label>
-        <select id="paperSize"><option>A4</option><option>Letter</option><option>Legal</option><option>A3</option></select>
+        <select id="paperSize" onchange="schedulePreview()"><option>A4</option><option>Letter</option><option>Legal</option><option>A3</option></select>
       </div>
       <div>
         <label>Orientation</label>
-        <select id="orientation"><option value="portrait">Portrait</option><option value="landscape">Landscape</option></select>
+        <select id="orientation" onchange="schedulePreview()"><option value="portrait">Portrait</option><option value="landscape">Landscape</option></select>
       </div>
       <div>
         <label>Color Mode</label>
-        <select id="colorMode"><option value="color">Color</option><option value="bw">Black &amp; White</option></select>
+        <select id="colorMode" onchange="schedulePreview()"><option value="color">Color</option><option value="bw">Black &amp; White</option></select>
       </div>
       <div>
         <label>Copies</label>
-        <input type="number" id="copies" value="1" min="1" max="50" />
+        <input type="number" id="copies" value="1" min="1" max="50" oninput="schedulePreview()" />
       </div>
       <div>
         <label>Page Range</label>
-        <select id="pageRangeType" onchange="toggleCustomRange()">
+        <select id="pageRangeType" onchange="toggleCustomRange(); schedulePreview();">
           <option value="all">All Pages</option>
           <option value="odd">Odd Pages</option>
           <option value="even">Even Pages</option>
@@ -252,30 +273,87 @@ MOBILE_HTML = """<!DOCTYPE html>
       </div>
       <div>
         <label>Scaling</label>
-        <select id="scaleMode"><option value="fit">Fit to Page</option><option value="actual">Actual Size</option></select>
+        <select id="scaleMode" onchange="schedulePreview()"><option value="fit">Fit to Page</option><option value="actual">Actual Size</option></select>
       </div>
     </div>
     <div id="customRangeWrap" style="display:none;">
       <label>Custom Pages (e.g. 1-3,5)</label>
-      <input type="text" id="customRange" placeholder="1-3,5" />
+      <input type="text" id="customRange" placeholder="1-3,5" oninput="schedulePreview()" />
     </div>
     <div class="grid2">
       <div>
         <label>Margins</label>
-        <select id="margins"><option value="normal">Normal</option><option value="narrow">Narrow</option><option value="none">None</option></select>
+        <select id="margins" onchange="schedulePreview()"><option value="normal">Normal</option><option value="narrow">Narrow</option><option value="none">None</option></select>
       </div>
       <div>
         <label>Duplex</label>
-        <select id="duplex"><option value="false">Single-Sided</option><option value="true">Double-Sided</option></select>
+        <select id="duplex" onchange="schedulePreview()"><option value="false">Single-Sided</option><option value="true">Double-Sided</option></select>
       </div>
     </div>
   </div>
 
+  <div class="card" id="previewCard" style="display:none;">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+      <label style="margin:0; font-weight:700; color:var(--cyan);">3. Live Print Preview</label>
+      <button type="button" onclick="openPreviewModal()" style="background:rgba(0,229,255,0.12); color:var(--cyan); border:1px solid rgba(0,229,255,0.35); border-radius:8px; padding:5px 10px; font-size:11px; font-weight:600; cursor:pointer;">Full Preview</button>
+    </div>
+    <div class="preview-tabs" id="previewTabs"></div>
+    <div class="sheet-stage" id="sheetStage">
+      <div style="font-size:12px; color:var(--muted);">Loading preview...</div>
+    </div>
+    <div class="preview-nav" id="previewNav" style="display:none;">
+      <button type="button" id="prevPageBtn" onclick="changePreviewPage(-1)">&#9664; Prev</button>
+      <span id="pageCounter" style="font-size:12px; font-weight:600;">Page 1 / 1</span>
+      <button type="button" id="nextPageBtn" onclick="changePreviewPage(1)">Next &#9654;</button>
+    </div>
+    <div class="preview-meta" id="previewMeta"></div>
+  </div>
+
+  <button class="preview-btn" id="previewBtn" onclick="openPreviewWithLoad()">PREVIEW DOCUMENT</button>
   <button class="print-btn" id="printBtn" onclick="submitPrint()">PRINT DOCUMENT</button>
   <div class="status" id="statusBox"></div>
 
+  <div class="modal-bg" id="previewModal">
+    <div class="modal-top">
+      <div>
+        <div style="font-size:15px; font-weight:700; color:var(--text);" id="modalTitle">Print Preview</div>
+        <div style="font-size:11px; color:var(--muted);" id="modalSubtitle"></div>
+      </div>
+      <button type="button" onclick="closePreviewModal()" style="background:rgba(255,255,255,0.1); color:var(--text); border:none; border-radius:10px; padding:8px 14px; font-size:13px; font-weight:600; cursor:pointer;">Close</button>
+    </div>
+    <div class="modal-body" id="modalBody"></div>
+    <div class="preview-nav" id="modalNav" style="display:none;">
+      <button type="button" id="modalPrevBtn" onclick="changePreviewPage(-1)">&#9664; Prev</button>
+      <span id="modalPageCounter" style="font-size:12px; font-weight:600;">Page 1 / 1</span>
+      <button type="button" id="modalNextBtn" onclick="changePreviewPage(1)">Next &#9654;</button>
+    </div>
+    <div class="modal-actions">
+      <button type="button" onclick="closePreviewModal()" style="background:rgba(255,255,255,0.08); color:var(--text);">Back to Edit</button>
+      <button type="button" onclick="closePreviewModal(); submitPrint();" style="background:var(--blue); color:var(--text);">PRINT NOW</button>
+    </div>
+  </div>
+
 <script>
 const TOKEN = "__TOKEN__";
+let selectedFileIdx = 0;
+let currentPreviewData = null;
+let currentPageIdx = 0;
+let previewTimer = null;
+let previewReqSeq = 0;
+
+function getOptions() {
+  return {
+    paperSize: document.getElementById('paperSize').value,
+    orientation: document.getElementById('orientation').value,
+    colorMode: document.getElementById('colorMode').value,
+    copies: Math.max(1, Math.min(50, Number(document.getElementById('copies').value || 1))),
+    margins: document.getElementById('margins').value,
+    pageRangeType: document.getElementById('pageRangeType').value,
+    customRange: document.getElementById('customRange').value,
+    scaleMode: document.getElementById('scaleMode').value,
+    duplex: document.getElementById('duplex').value === 'true'
+  };
+}
 function toggleCustomRange() {
   const v = document.getElementById('pageRangeType').value;
   document.getElementById('customRangeWrap').style.display = v === 'custom' ? 'block' : 'none';
@@ -284,6 +362,143 @@ function onFilesChanged() {
   const files = document.getElementById('fileInput').files;
   const list = document.getElementById('fileList');
   list.innerHTML = Array.from(files).map(f => `<div class="file-item"><span>${f.name}</span><span>${Math.max(1, Math.round(f.size/1024))} KB</span></div>`).join('');
+  selectedFileIdx = 0;
+  currentPageIdx = 0;
+  renderPreviewTabs();
+  if (files.length) {
+    document.getElementById('previewCard').style.display = 'block';
+    loadPreview();
+  } else {
+    document.getElementById('previewCard').style.display = 'none';
+    currentPreviewData = null;
+  }
+}
+function renderPreviewTabs() {
+  const files = document.getElementById('fileInput').files;
+  const tabs = document.getElementById('previewTabs');
+  if (files.length <= 1) {
+    tabs.innerHTML = '';
+    return;
+  }
+  tabs.innerHTML = Array.from(files).map((f, i) =>
+    `<button type="button" class="preview-tab ${i === selectedFileIdx ? 'active' : ''}" onclick="selectPreviewFile(${i})">${f.name}</button>`
+  ).join('');
+}
+function selectPreviewFile(idx) {
+  selectedFileIdx = idx;
+  currentPageIdx = 0;
+  renderPreviewTabs();
+  loadPreview();
+}
+function schedulePreview() {
+  const files = document.getElementById('fileInput').files;
+  if (!files.length) return;
+  clearTimeout(previewTimer);
+  previewTimer = setTimeout(() => loadPreview(), 220);
+}
+async function loadPreview() {
+  const files = document.getElementById('fileInput').files;
+  if (!files.length) return null;
+  const file = files[selectedFileIdx] || files[0];
+  const stage = document.getElementById('sheetStage');
+  const reqId = ++previewReqSeq;
+  stage.innerHTML = '<div style="font-size:12px; color:var(--cyan);">Rendering print preview...</div>';
+  document.getElementById('previewNav').style.display = 'none';
+  document.getElementById('previewMeta').textContent = '';
+
+  try {
+    const fd = new FormData();
+    fd.append('token', TOKEN);
+    fd.append('options', JSON.stringify(getOptions()));
+    fd.append('files', file);
+
+    const res = await fetch('/api/preview', { method: 'POST', body: fd });
+    const data = await res.json();
+    if (reqId !== previewReqSeq) return null;
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || 'Could not generate preview');
+    }
+    currentPreviewData = data;
+    if (currentPageIdx >= data.pages.length) currentPageIdx = Math.max(0, data.pages.length - 1);
+    renderCurrentPreviewPage();
+    return data;
+  } catch (err) {
+    if (reqId !== previewReqSeq) return null;
+    stage.innerHTML = `<div style="font-size:12px; color:#FCA5A5; text-align:center;">Preview error: ${err.message}</div>`;
+    return null;
+  }
+}
+function renderCurrentPreviewPage() {
+  const data = currentPreviewData;
+  if (!data || !data.pages.length) return;
+  const page = data.pages[currentPageIdx] || data.pages[0];
+  const marginPct = data.margins === 'normal' ? 4 : data.margins === 'narrow' ? 1.5 : 0;
+  const guideHtml = marginPct > 0
+    ? `<div class="margin-guide" style="inset:${marginPct}%;"></div>`
+    : '';
+  document.getElementById('sheetStage').innerHTML =
+    `<div class="sheet-wrap"><img src="${page.dataUrl}" alt="Page ${page.pageNumber} Preview" />${guideHtml}</div>`;
+
+  const multi = data.pages.length > 1;
+  document.getElementById('previewNav').style.display = multi ? 'flex' : 'none';
+  document.getElementById('prevPageBtn').disabled = currentPageIdx <= 0;
+  document.getElementById('nextPageBtn').disabled = currentPageIdx >= data.pages.length - 1;
+  document.getElementById('pageCounter').textContent = `Sheet ${currentPageIdx + 1} / ${data.pages.length} (PDF Page ${page.pageNumber})`;
+
+  const duplexLabel = data.duplex ? 'Double-Sided' : 'Single-Sided';
+  const colorLabel = data.colorMode === 'bw' ? 'B&W' : 'Color';
+  const truncNote = data.truncated ? ` • Showing first ${data.pages.length}` : '';
+  document.getElementById('previewMeta').innerHTML =
+    `<b>${data.filename}</b><br/>${data.paperSize} • ${data.orientation} • ${colorLabel} • ${data.scaleMode === 'actual' ? 'Actual Size' : 'Fit to Page'} • Margins: ${data.margins}<br/>` +
+    `<b>${data.selectedPages}</b> of ${data.totalPages} page(s) × ${data.copies} copy(s) = <b>${data.physicalSheets} physical sheet(s)</b> (${duplexLabel})${truncNote}`;
+
+  if (document.getElementById('previewModal').classList.contains('open')) {
+    syncPreviewModal();
+  }
+}
+function changePreviewPage(delta) {
+  if (!currentPreviewData || !currentPreviewData.pages.length) return;
+  const next = currentPageIdx + delta;
+  if (next < 0 || next >= currentPreviewData.pages.length) return;
+  currentPageIdx = next;
+  renderCurrentPreviewPage();
+}
+function syncPreviewModal() {
+  const data = currentPreviewData;
+  if (!data || !data.pages.length) return;
+  const page = data.pages[currentPageIdx] || data.pages[0];
+  document.getElementById('modalTitle').textContent = data.filename || 'Print Preview';
+  document.getElementById('modalSubtitle').textContent =
+    `${data.paperSize} • ${data.orientation} • ${data.colorMode === 'bw' ? 'B&W' : 'Color'} • ${data.physicalSheets} sheet(s)`;
+  document.getElementById('modalBody').innerHTML = `<img src="${page.dataUrl}" alt="Full Page ${page.pageNumber} Preview" />`;
+  const multi = data.pages.length > 1;
+  document.getElementById('modalNav').style.display = multi ? 'flex' : 'none';
+  document.getElementById('modalPrevBtn').disabled = currentPageIdx <= 0;
+  document.getElementById('modalNextBtn').disabled = currentPageIdx >= data.pages.length - 1;
+  document.getElementById('modalPageCounter').textContent = `Sheet ${currentPageIdx + 1} / ${data.pages.length} (PDF Page ${page.pageNumber})`;
+}
+function openPreviewModal() {
+  if (!currentPreviewData || !currentPreviewData.pages.length) return;
+  document.getElementById('previewModal').classList.add('open');
+  syncPreviewModal();
+}
+async function openPreviewWithLoad() {
+  const files = document.getElementById('fileInput').files;
+  const statusBox = document.getElementById('statusBox');
+  if (!files.length) {
+    statusBox.className = 'status err';
+    statusBox.textContent = 'Please select at least one PDF, JPG, or PNG file to preview.';
+    return;
+  }
+  statusBox.className = 'status';
+  document.getElementById('previewCard').style.display = 'block';
+  const data = await loadPreview();
+  if (data && data.pages && data.pages.length) {
+    openPreviewModal();
+  }
+}
+function closePreviewModal() {
+  document.getElementById('previewModal').classList.remove('open');
 }
 async function submitPrint() {
   const files = document.getElementById('fileInput').files;
@@ -300,17 +515,7 @@ async function submitPrint() {
   try {
     const fd = new FormData();
     fd.append('token', TOKEN);
-    fd.append('options', JSON.stringify({
-      paperSize: document.getElementById('paperSize').value,
-      orientation: document.getElementById('orientation').value,
-      colorMode: document.getElementById('colorMode').value,
-      copies: Number(document.getElementById('copies').value || 1),
-      margins: document.getElementById('margins').value,
-      pageRangeType: document.getElementById('pageRangeType').value,
-      customRange: document.getElementById('customRange').value,
-      scaleMode: document.getElementById('scaleMode').value,
-      duplex: document.getElementById('duplex').value === 'true'
-    }));
+    fd.append('options', JSON.stringify(getOptions()));
     for (const f of files) fd.append('files', f);
 
     const res = await fetch('/api/print', { method: 'POST', body: fd });
@@ -320,6 +525,8 @@ async function submitPrint() {
       statusBox.textContent = data.message + ' Temporary files were automatically cleared.';
       document.getElementById('fileInput').value = '';
       document.getElementById('fileList').innerHTML = '';
+      document.getElementById('previewCard').style.display = 'none';
+      currentPreviewData = null;
     } else {
       throw new Error(data.error || 'Print failed');
     }
